@@ -1,0 +1,907 @@
+import { useEffect, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  FormControl,
+  FormControlLabel,
+  IconButton,
+  InputLabel,
+  MenuItem,
+  Paper,
+  Select,
+  Stack,
+  Switch,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+  Zoom,
+  alpha,
+  useTheme,
+} from '@mui/material';
+import {
+  AutoAwesomeRounded,
+  CheckCircleRounded,
+  CloseRounded,
+  CreateNewFolderRounded,
+  DeleteOutlineRounded,
+  DownloadRounded,
+  KeyboardRounded,
+  PaletteRounded,
+  PlayCircleOutlineRounded,
+  SecurityRounded,
+  SettingsRounded,
+  TuneRounded,
+} from '@mui/icons-material';
+import { api } from '../api';
+import type {
+  BootstrapPayload,
+  DensityMode,
+  MotionLevel,
+  Project,
+  ProjectGroup,
+  ThemePaletteId,
+  User,
+  UserPreferences,
+  ViewMode,
+} from '../types';
+import { THEME_PALETTES } from '../theme';
+
+const VIVID_COLORS = ['#007CFF', '#38A3FF', '#0052CC', '#0091EA', '#00B8D9', '#2962FF'];
+
+export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const groups = [
+    {
+      title: 'Navegação & Geral',
+      items: [
+        ['Ctrl + K', 'Abrir Paleta de Comandos'],
+        ['C', 'Criar nova tarefa'],
+        ['/', 'Focar pesquisa rápida'],
+        ['[', 'Mostrar / ocultar barra lateral'],
+        ['?', 'Abrir esta ajuda de atalhos'],
+        ['Esc', 'Fechar painel ou limpar seleção'],
+      ],
+    },
+    {
+      title: 'Alternar Vistas',
+      items: [
+        ['G depois T', 'Ir para Triagem'],
+        ['G depois B', 'Ir para Quadro Kanban'],
+        ['G depois L', 'Ir para Lista'],
+        ['G depois S', 'Ir para Ciclos & Backlog'],
+        ['G depois H', 'Ir para Histórico de Alterações'],
+      ],
+    },
+    {
+      title: 'Ações na Lista / Quadro',
+      items: [
+        ['J / ↓', 'Próxima tarefa'],
+        ['K / ↑', 'Tarefa anterior'],
+        ['Enter', 'Abrir inspetor da tarefa focada'],
+        ['X', 'Selecionar tarefa para lote'],
+      ],
+    },
+  ];
+
+  return (
+    <Dialog open={open} onClose={onClose} slots={{ transition: Zoom }} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <KeyboardRounded color="primary" />
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            Atalhos de Velocidade
+          </Typography>
+        </Stack>
+        <IconButton size="small" onClick={onClose}>
+          <CloseRounded fontSize="small" />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2.5}>
+          {groups.map((g) => (
+            <Box key={g.title}>
+              <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>
+                {g.title}
+              </Typography>
+              <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', mt: 0.5 }}>
+                {g.items.map(([keys, desc]) => (
+                  <Box
+                    key={keys}
+                    sx={{
+                      px: 2,
+                      py: 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      borderBottom: 1,
+                      borderColor: 'divider',
+                      '&:last-child': { borderBottom: 0 },
+                    }}
+                  >
+                    <Typography variant="body2" sx={{ fontSize: 13 }}>
+                      {desc}
+                    </Typography>
+                    <Chip size="small" label={keys} className="font-mono" sx={{ fontSize: 11 }} />
+                  </Box>
+                ))}
+              </Paper>
+            </Box>
+          ))}
+        </Stack>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function GroupModal({
+  open,
+  editingGroup,
+  defaultParentId,
+  groups,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  open: boolean;
+  editingGroup: ProjectGroup | null;
+  defaultParentId: string | null;
+  groups: ProjectGroup[];
+  onClose: () => void;
+  onSave: (data: {
+    id?: string;
+    name: string;
+    description: string;
+    color: string;
+    parentId: string | null;
+  }) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
+}) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [color, setColor] = useState('#007CFF');
+  const [parentId, setParentId] = useState<string>('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setError('');
+      if (editingGroup) {
+        setName(editingGroup.name);
+        setDescription(editingGroup.description);
+        setColor(editingGroup.color);
+        setParentId(editingGroup.parentId || '');
+      } else {
+        setName('');
+        setDescription('');
+        setColor('#007CFF');
+        setParentId(defaultParentId || '');
+      }
+    }
+  }, [open, editingGroup, defaultParentId]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      await onSave({
+        id: editingGroup?.id,
+        name: name.trim(),
+        description: description.trim(),
+        color,
+        parentId: parentId || null,
+      });
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Erro ao guardar grupo');
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      slots={{ transition: Zoom }}
+      maxWidth="xs"
+      fullWidth
+      slotProps={{ paper: { component: 'form', onSubmit: handleSubmit } as any }}
+    >
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <CreateNewFolderRounded color="primary" />
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            {editingGroup ? `Editar Grupo` : 'Novo Grupo de Projetos'}
+          </Typography>
+        </Stack>
+        <IconButton size="small" onClick={onClose}>
+          <CloseRounded fontSize="small" />
+        </IconButton>
+      </DialogTitle>
+
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          {error && <Alert severity="error">{error}</Alert>}
+
+          <TextField
+            autoFocus
+            required
+            fullWidth
+            size="small"
+            label="Nome do grupo"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Ex: Engenharia / Mobile"
+          />
+
+          <FormControl fullWidth size="small">
+            <InputLabel>Grupo Pai (Hierarquia)</InputLabel>
+            <Select
+              label="Grupo Pai (Hierarquia)"
+              value={parentId}
+              onChange={(e) => setParentId(e.target.value)}
+            >
+              <MenuItem value="">Raiz (Grupo Principal)</MenuItem>
+              {groups
+                .filter((g) => g.id !== editingGroup?.id)
+                .map((g) => (
+                  <MenuItem key={g.id} value={g.id}>
+                    {g.name}
+                  </MenuItem>
+                ))}
+            </Select>
+          </FormControl>
+
+          <TextField
+            fullWidth
+            size="small"
+            label="Descrição"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+
+          <Box>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+              Cor viva do grupo
+            </Typography>
+            <Stack direction="row" spacing={1}>
+              {VIVID_COLORS.map((c) => (
+                <Box
+                  key={c}
+                  onClick={() => setColor(c)}
+                  sx={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: '50%',
+                    bgcolor: c,
+                    cursor: 'pointer',
+                    border: color === c ? '3px solid #fff' : '2px solid transparent',
+                    boxShadow: color === c ? `0 0 0 2px ${c}` : 'none',
+                    transform: color === c ? 'scale(1.12)' : 'scale(1)',
+                    transition: 'transform 140ms ease',
+                  }}
+                />
+              ))}
+            </Stack>
+          </Box>
+        </Stack>
+      </DialogContent>
+
+      <DialogActions sx={{ justifyContent: 'space-between', px: 2.5 }}>
+        {editingGroup && onDelete ? (
+          <Button
+            color="error"
+            size="small"
+            startIcon={<DeleteOutlineRounded />}
+            onClick={async () => {
+              await onDelete(editingGroup.id);
+              onClose();
+            }}
+          >
+            Eliminar Grupo
+          </Button>
+        ) : (
+          <Box />
+        )}
+        <Stack direction="row" spacing={1}>
+          <Button onClick={onClose}>Cancelar</Button>
+          <Button type="submit" variant="contained">
+            Guardar
+          </Button>
+        </Stack>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export function ProjectModal({
+  open,
+  editingProject,
+  defaultGroupId,
+  groups,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  open: boolean;
+  editingProject: Project | null;
+  defaultGroupId: string | null;
+  groups: ProjectGroup[];
+  onClose: () => void;
+  onSave: (data: {
+    id?: string;
+    groupId: string | null;
+    key: string;
+    name: string;
+    description: string;
+    color: string;
+    wipInProgress: number;
+    wipInReview: number;
+  }) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
+}) {
+  const [groupId, setGroupId] = useState<string>('');
+  const [key, setKey] = useState('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [color, setColor] = useState('#007CFF');
+  const [wipInProgress, setWipInProgress] = useState(4);
+  const [wipInReview, setWipInReview] = useState(3);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setError('');
+      if (editingProject) {
+        setGroupId(editingProject.groupId || '');
+        setKey(editingProject.key);
+        setName(editingProject.name);
+        setDescription(editingProject.description);
+        setColor(editingProject.color);
+        setWipInProgress(editingProject.wipInProgress);
+        setWipInReview(editingProject.wipInReview);
+      } else {
+        setGroupId(defaultGroupId || '');
+        setKey('');
+        setName('');
+        setDescription('');
+        setColor('#007CFF');
+        setWipInProgress(4);
+        setWipInReview(3);
+      }
+    }
+  }, [open, editingProject, defaultGroupId]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      await onSave({
+        id: editingProject?.id,
+        groupId: groupId || null,
+        key: key.toUpperCase().replace(/[^A-Z0-9]/g, ''),
+        name: name.trim(),
+        description: description.trim(),
+        color,
+        wipInProgress,
+        wipInReview,
+      });
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Erro ao guardar projeto');
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      slots={{ transition: Zoom }}
+      maxWidth="xs"
+      fullWidth
+      slotProps={{ paper: { component: 'form', onSubmit: handleSubmit } as any }}
+    >
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <TuneRounded color="primary" />
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            {editingProject ? `Configurar ${editingProject.key}` : 'Novo Projeto'}
+          </Typography>
+        </Stack>
+        <IconButton size="small" onClick={onClose}>
+          <CloseRounded fontSize="small" />
+        </IconButton>
+      </DialogTitle>
+
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          {error && <Alert severity="error">{error}</Alert>}
+
+          <FormControl fullWidth size="small">
+            <InputLabel>Grupo de Projeto</InputLabel>
+            <Select
+              label="Grupo de Projeto"
+              value={groupId}
+              onChange={(e) => setGroupId(e.target.value)}
+            >
+              <MenuItem value="">Sem grupo (Raiz)</MenuItem>
+              {groups.map((g) => (
+                <MenuItem key={g.id} value={g.id}>
+                  {g.name}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <Stack direction="row" spacing={1.5}>
+            <TextField
+              required
+              size="small"
+              disabled={Boolean(editingProject)}
+              label="Prefixo"
+              value={key}
+              onChange={(e) => setKey(e.target.value.toUpperCase().slice(0, 5))}
+              placeholder="WEB"
+              sx={{ width: 110 }}
+              slotProps={{ htmlInput: { className: 'font-mono' } }}
+            />
+            <TextField
+              required
+              fullWidth
+              size="small"
+              label="Nome do projeto"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Portal Web"
+            />
+          </Stack>
+
+          <TextField
+            fullWidth
+            size="small"
+            label="Descrição"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+
+          <Box>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+              Cor do projeto
+            </Typography>
+            <Stack direction="row" spacing={1}>
+              {VIVID_COLORS.map((c) => (
+                <Box
+                  key={c}
+                  onClick={() => setColor(c)}
+                  sx={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: '50%',
+                    bgcolor: c,
+                    cursor: 'pointer',
+                    border: color === c ? '3px solid #fff' : '2px solid transparent',
+                    boxShadow: color === c ? `0 0 0 2px ${c}` : 'none',
+                  }}
+                />
+              ))}
+            </Stack>
+          </Box>
+
+          <Stack direction="row" spacing={1.5}>
+            <TextField
+              type="number"
+              size="small"
+              fullWidth
+              label="Limite WIP · Em Curso"
+              slotProps={{ htmlInput: { min: 1, max: 30 } }}
+              value={wipInProgress}
+              onChange={(e) => setWipInProgress(Number(e.target.value))}
+            />
+            <TextField
+              type="number"
+              size="small"
+              fullWidth
+              label="Limite WIP · Revisão"
+              slotProps={{ htmlInput: { min: 1, max: 30 } }}
+              value={wipInReview}
+              onChange={(e) => setWipInReview(Number(e.target.value))}
+            />
+          </Stack>
+        </Stack>
+      </DialogContent>
+
+      <DialogActions sx={{ justifyContent: 'space-between', px: 2.5 }}>
+        {editingProject && onDelete ? (
+          <Button
+            color="error"
+            size="small"
+            startIcon={<DeleteOutlineRounded />}
+            onClick={async () => {
+              await onDelete(editingProject.id);
+              onClose();
+            }}
+          >
+            Eliminar
+          </Button>
+        ) : (
+          <Box />
+        )}
+        <Stack direction="row" spacing={1}>
+          <Button onClick={onClose}>Cancelar</Button>
+          <Button type="submit" variant="contained">
+            Guardar
+          </Button>
+        </Stack>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export function SettingsModal({
+  open,
+  onClose,
+  currentUser,
+  preferences,
+  onUpdatePreferences,
+  onUpdateProfile,
+  snapshot,
+  onLoadSample,
+  onOpenTour,
+  onNotify,
+}: {
+  open: boolean;
+  onClose: () => void;
+  currentUser: User;
+  preferences: UserPreferences;
+  onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
+  onUpdateProfile: (name: string, role: string) => Promise<void>;
+  snapshot: BootstrapPayload;
+  onLoadSample: () => Promise<void>;
+  onOpenTour: () => void;
+  onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+}) {
+  const theme = useTheme();
+  const [tab, setTab] = useState<'themes' | 'account' | 'data'>('themes');
+  const [nameDraft, setNameDraft] = useState(currentUser.name);
+  const [roleDraft, setRoleDraft] = useState(currentUser.role);
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwMsg, setPwMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setNameDraft(currentUser.name);
+      setRoleDraft(currentUser.role);
+      setCurPw('');
+      setNewPw('');
+      setPwMsg(null);
+    }
+  }, [open, currentUser]);
+
+  function handleExportJson() {
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `giro-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handlePasswordSave(e: React.FormEvent) {
+    e.preventDefault();
+    setPwMsg(null);
+    try {
+      await api.changePassword({ currentPassword: curPw, newPassword: newPw });
+      setCurPw('');
+      setNewPw('');
+      setPwMsg({ text: 'Palavra-passe atualizada com sucesso!', type: 'success' });
+    } catch (err: any) {
+      setPwMsg({ text: err?.message || 'Erro ao atualizar palavra-passe', type: 'error' });
+    }
+  }
+
+  if (!open) return null;
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <SettingsRounded color="primary" />
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            Definições, Temas &amp; Segurança
+          </Typography>
+        </Stack>
+        <IconButton size="small" onClick={onClose}>
+          <CloseRounded fontSize="small" />
+        </IconButton>
+      </DialogTitle>
+
+      <Tabs
+        value={tab}
+        onChange={(_, v) => setTab(v)}
+        variant="scrollable"
+        scrollButtons="auto"
+        allowScrollButtonsMobile
+        sx={{ borderBottom: 1, borderColor: 'divider' }}
+      >
+        <Tab value="themes" icon={<PaletteRounded fontSize="small" />} iconPosition="start" label="Temas & Fluxo" />
+        <Tab value="account" icon={<SecurityRounded fontSize="small" />} iconPosition="start" label="Conta & Segurança" />
+        <Tab value="data" icon={<DownloadRounded fontSize="small" />} iconPosition="start" label="Dados & Backup" />
+      </Tabs>
+
+      <DialogContent sx={{ pt: 2.5 }}>
+        {tab === 'themes' && (
+          <Stack spacing={2.5}>
+            <Box>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 1 }}>
+                Paleta de Cores Vivas (Material UI)
+              </Typography>
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' }, gap: 1.25 }}>
+                {(Object.keys(THEME_PALETTES) as ThemePaletteId[]).map((pid) => {
+                  const p = THEME_PALETTES[pid];
+                  const active = preferences.themePalette === pid;
+                  const grad = preferences.themeMode === 'dark' ? p.gradientDark : p.gradientLight;
+                  return (
+                    <Paper
+                      key={pid}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onUpdatePreferences({ themePalette: pid })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onUpdatePreferences({ themePalette: pid });
+                        }
+                      }}
+                      variant="outlined"
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 2.5,
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                        borderWidth: active ? 2 : 1,
+                        borderColor: active ? p.primary : 'divider',
+                        bgcolor: active ? alpha(p.primary, 0.08) : 'background.paper',
+                        transition: 'all 160ms ease',
+                      }}
+                    >
+                      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}>
+                        <Box sx={{ width: 52, height: 14, borderRadius: 2, background: grad }} />
+                        {active && <CheckCircleRounded sx={{ fontSize: 18, color: p.primary }} />}
+                      </Stack>
+                      <Typography variant="body2" sx={{ fontWeight: 700, fontSize: 12.5 }}>
+                        {p.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>
+                        {p.description}
+                      </Typography>
+                    </Paper>
+                  );
+                })}
+              </Box>
+            </Box>
+
+            <Divider />
+
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Modo de Cor</InputLabel>
+                <Select
+                  label="Modo de Cor"
+                  value={preferences.themeMode}
+                  onChange={(e) =>
+                    onUpdatePreferences({ themeMode: e.target.value as 'dark' | 'light' })
+                  }
+                >
+                  <MenuItem value="dark">Escuro (#007CFF + Preto)</MenuItem>
+                  <MenuItem value="light">Claro (#007CFF + Branco)</MenuItem>
+                </Select>
+              </FormControl>
+
+              <FormControl fullWidth size="small">
+                <InputLabel>Animações Dinâmicas</InputLabel>
+                <Select
+                  label="Animações Dinâmicas"
+                  value={preferences.motionLevel}
+                  onChange={(e) =>
+                    onUpdatePreferences({ motionLevel: e.target.value as MotionLevel })
+                  }
+                >
+                  <MenuItem value="dynamic">Dinâmicas (Completas)</MenuItem>
+                  <MenuItem value="subtle">Suaves</MenuItem>
+                  <MenuItem value="reduced">Reduzidas (Instantâneo)</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Densidade da Interface</InputLabel>
+                <Select
+                  label="Densidade da Interface"
+                  value={preferences.density}
+                  onChange={(e) =>
+                    onUpdatePreferences({ density: e.target.value as DensityMode })
+                  }
+                >
+                  <MenuItem value="comfortable">Confortável</MenuItem>
+                  <MenuItem value="compact">Compacto (Alta Densidade)</MenuItem>
+                </Select>
+              </FormControl>
+
+              <FormControl fullWidth size="small">
+                <InputLabel>Vista Inicial Padrão</InputLabel>
+                <Select
+                  label="Vista Inicial Padrão"
+                  value={preferences.defaultView}
+                  onChange={(e) =>
+                    onUpdatePreferences({ defaultView: e.target.value as ViewMode })
+                  }
+                >
+                  <MenuItem value="board">Quadro Kanban</MenuItem>
+                  <MenuItem value="list">Lista de Tarefas</MenuItem>
+                  <MenuItem value="triage">Triagem Rápida</MenuItem>
+                  <MenuItem value="sprints">Ciclos &amp; Backlog</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+
+            <Stack spacing={0.5}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={preferences.showTriageOnBoard}
+                    onChange={(e) => onUpdatePreferences({ showTriageOnBoard: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="body2">Mostrar coluna de Triagem no Quadro Kanban</Typography>}
+              />
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={preferences.confirmDelete}
+                    onChange={(e) => onUpdatePreferences({ confirmDelete: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="body2">Pedir confirmação antes de eliminar tarefas</Typography>}
+              />
+            </Stack>
+          </Stack>
+        )}
+
+        {tab === 'account' && (
+          <Stack spacing={3}>
+            <Box>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 1.5 }}>
+                Perfil ({currentUser.email})
+              </Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Nome"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                />
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Função"
+                  value={roleDraft}
+                  onChange={(e) => setRoleDraft(e.target.value)}
+                />
+              </Stack>
+              <Stack direction="row" sx={{ justifyContent: 'flex-end', mt: 1.25 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={async () => {
+                    await onUpdateProfile(nameDraft, roleDraft);
+                    onNotify('Perfil atualizado', 'success');
+                  }}
+                >
+                  Guardar Perfil
+                </Button>
+              </Stack>
+            </Box>
+
+            <Divider />
+
+            <Box component="form" onSubmit={handlePasswordSave}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 1.5 }}>
+                Alterar Palavra-passe (Scrypt Seguro)
+              </Typography>
+              {pwMsg && (
+                <Alert severity={pwMsg.type} sx={{ mb: 1.5 }}>
+                  {pwMsg.text}
+                </Alert>
+              )}
+              <Stack spacing={1.5}>
+                <TextField
+                  required
+                  fullWidth
+                  size="small"
+                  type="password"
+                  label="Palavra-passe atual"
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                />
+                <TextField
+                  required
+                  fullWidth
+                  size="small"
+                  type="password"
+                  label="Nova palavra-passe (mín. 8 caracteres)"
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                />
+                <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
+                  <Button type="submit" size="small" variant="contained">
+                    Atualizar Palavra-passe
+                  </Button>
+                </Stack>
+              </Stack>
+            </Box>
+          </Stack>
+        )}
+
+        {tab === 'data' && (
+          <Stack spacing={2}>
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: alpha(theme.palette.action.hover, 0.25) }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                Base de dados local SQLite (WAL)
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {snapshot.groups.length} grupos hierárquicos · {snapshot.projects.length} projetos ·{' '}
+                {snapshot.sprints.length} ciclos · {snapshot.issues.length} tarefas guardadas em disco.
+              </Typography>
+            </Paper>
+
+            <Button
+              fullWidth
+              variant="outlined"
+              startIcon={<DownloadRounded />}
+              onClick={handleExportJson}
+              sx={{ justifyContent: 'flex-start', py: 1.25 }}
+            >
+              Exportar Backup Completo em JSON
+            </Button>
+
+            <Button
+              fullWidth
+              variant="outlined"
+              color="primary"
+              startIcon={<AutoAwesomeRounded />}
+              onClick={async () => {
+                await onLoadSample();
+                onClose();
+              }}
+              sx={{ justifyContent: 'flex-start', py: 1.25 }}
+            >
+              Carregar Projeto de Exemplo (Opcional)
+            </Button>
+
+            <Button
+              fullWidth
+              variant="outlined"
+              startIcon={<PlayCircleOutlineRounded />}
+              onClick={() => {
+                onClose();
+                onOpenTour();
+              }}
+              sx={{ justifyContent: 'flex-start', py: 1.25 }}
+            >
+              Rever Tour Inicial do Giro
+            </Button>
+          </Stack>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

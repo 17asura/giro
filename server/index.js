@@ -1,0 +1,1260 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import {
+  db,
+  initSchema,
+  seedIfEmpty,
+  createStarterSampleForUser,
+  getBootstrapDataForUser,
+  getMemberRole,
+  resolveGroupPath,
+  collectGroupTreeIds,
+  recordProjectAudit,
+  mapIssueRow,
+  mapProjectRow,
+  mapGroupRow,
+} from './db.js';
+import {
+  DEFAULT_PREFERENCES,
+  checkRateLimit,
+  clearFailedLogins,
+  computeInitials,
+  createSession,
+  deleteSessionByReq,
+  getAuthenticatedUser,
+  getClearSessionCookieHeader,
+  getSessionCookieHeader,
+  hashPassword,
+  isValidEmail,
+  recordFailedLogin,
+  sanitizeUser,
+  verifyPassword,
+} from './auth.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+initSchema();
+seedIfEmpty(false);
+
+const STATUS_LABELS = {
+  triage: 'Triagem',
+  todo: 'Por Fazer',
+  in_progress: 'Em Curso',
+  in_review: 'Em Revisão',
+  done: 'Concluído',
+  canceled: 'Cancelado',
+};
+
+const PRIORITY_LABELS = {
+  urgent: 'Urgente',
+  high: 'Alta',
+  medium: 'Média',
+  low: 'Baixa',
+  none: 'Nenhuma',
+};
+
+const AVATAR_COLORS = ['#007CFF', '#0052CC', '#2979FF', '#0091EA', '#0288D1'];
+
+function canEditContent(member) {
+  return Boolean(member && ['owner', 'admin', 'editor'].includes(member.role));
+}
+
+function canManageProject(member) {
+  return Boolean(member && ['owner', 'admin'].includes(member.role));
+}
+
+function canInviteMembers(member) {
+  return Boolean(member && (['owner', 'admin'].includes(member.role) || Number(member.can_invite) === 1));
+}
+
+function sendJson(res, status, data, extraHeaders = {}) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 5_000_000) reject(new Error('Payload too large'));
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('JSON inválido'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function addSystemActivity(issueId, userId, content) {
+  const act = {
+    id: crypto.randomUUID(),
+    issueId,
+    userId,
+    kind: 'system',
+    content,
+    createdAt: new Date().toISOString(),
+  };
+  db.prepare(
+    'INSERT INTO activities (id, issue_id, user_id, kind, content, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(act.id, act.issueId, act.userId, act.kind, act.content, act.createdAt);
+  return act;
+}
+
+function updateIssueRow(id, patch, actorUser) {
+  const actorId = typeof actorUser === 'string' ? actorUser : actorUser.id;
+  const current = db.prepare('SELECT * FROM issues WHERE id = ?').get(id);
+  if (!current) return null;
+
+  const now = new Date().toISOString();
+  const next = {
+    title: patch.title !== undefined ? String(patch.title).trim() || current.title : current.title,
+    description: patch.description !== undefined ? String(patch.description) : current.description,
+    status: patch.status !== undefined ? patch.status : current.status,
+    priority: patch.priority !== undefined ? patch.priority : current.priority,
+    type: patch.type !== undefined ? patch.type : current.type,
+    assignee_id: patch.assigneeId !== undefined ? patch.assigneeId : current.assignee_id,
+    sprint_id: patch.sprintId !== undefined ? patch.sprintId : current.sprint_id,
+    estimate: patch.estimate !== undefined ? patch.estimate : current.estimate,
+    due_date: patch.dueDate !== undefined ? patch.dueDate : current.due_date,
+    labels_json: patch.labels !== undefined ? JSON.stringify(patch.labels) : current.labels_json,
+    subtasks_json: patch.subtasks !== undefined ? JSON.stringify(patch.subtasks) : current.subtasks_json,
+    blocked_by_json: patch.blockedBy !== undefined ? JSON.stringify(patch.blockedBy) : current.blocked_by_json,
+    position: patch.position !== undefined ? Number(patch.position) : current.position,
+  };
+
+  db.prepare(`
+    UPDATE issues SET
+      title = ?, description = ?, status = ?, priority = ?, type = ?,
+      assignee_id = ?, sprint_id = ?, estimate = ?, due_date = ?,
+      labels_json = ?, subtasks_json = ?, blocked_by_json = ?,
+      position = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    next.title, next.description, next.status, next.priority, next.type,
+    next.assignee_id, next.sprint_id, next.estimate, next.due_date,
+    next.labels_json, next.subtasks_json, next.blocked_by_json,
+    next.position, now, id
+  );
+
+  const generatedActivities = [];
+  const auditChanges = [];
+
+  if (next.title !== current.title) {
+    auditChanges.push({ field: 'Título', from: current.title, to: next.title });
+  }
+  if (next.status !== current.status) {
+    const fromLabel = STATUS_LABELS[current.status] || current.status;
+    const toLabel = STATUS_LABELS[next.status] || next.status;
+    generatedActivities.push(
+      addSystemActivity(id, actorId, `Alterou o estado de "${fromLabel}" para "${toLabel}"`)
+    );
+    auditChanges.push({ field: 'Estado', from: fromLabel, to: toLabel });
+  }
+  if (next.priority !== current.priority) {
+    const fromP = PRIORITY_LABELS[current.priority] || current.priority;
+    const toP = PRIORITY_LABELS[next.priority] || next.priority;
+    generatedActivities.push(addSystemActivity(id, actorId, `Alterou a prioridade para "${toP}"`));
+    auditChanges.push({ field: 'Prioridade', from: fromP, to: toP });
+  }
+  if (next.sprint_id !== current.sprint_id) {
+    const oldSp = current.sprint_id
+      ? db.prepare('SELECT name FROM sprints WHERE id = ?').get(current.sprint_id)?.name || current.sprint_id
+      : 'Backlog';
+    const newSp = next.sprint_id
+      ? db.prepare('SELECT name FROM sprints WHERE id = ?').get(next.sprint_id)?.name || next.sprint_id
+      : 'Backlog';
+    generatedActivities.push(
+      addSystemActivity(id, actorId, next.sprint_id ? `Moveu para o ciclo "${newSp}"` : 'Moveu para o Backlog')
+    );
+    auditChanges.push({ field: 'Ciclo', from: oldSp, to: newSp });
+  }
+  if (next.assignee_id !== current.assignee_id) {
+    const oldU = current.assignee_id
+      ? db.prepare('SELECT name FROM users WHERE id = ?').get(current.assignee_id)?.name || 'Membro'
+      : 'Sem responsável';
+    const newU = next.assignee_id
+      ? db.prepare('SELECT name FROM users WHERE id = ?').get(next.assignee_id)?.name || 'Membro'
+      : 'Sem responsável';
+    generatedActivities.push(
+      addSystemActivity(id, actorId, next.assignee_id ? `Atribuiu a ${newU}` : 'Removeu a atribuição')
+    );
+    auditChanges.push({ field: 'Responsável', from: oldU, to: newU });
+  }
+  if (next.estimate !== current.estimate) {
+    auditChanges.push({
+      field: 'Pontos',
+      from: current.estimate ?? '—',
+      to: next.estimate ?? '—',
+    });
+  }
+  if (next.due_date !== current.due_date) {
+    auditChanges.push({
+      field: 'Prazo',
+      from: current.due_date || '—',
+      to: next.due_date || '—',
+    });
+  }
+  if (next.description !== current.description) {
+    auditChanges.push({ field: 'Descrição', from: 'anterior', to: 'atualizada' });
+  }
+  if (next.subtasks_json !== current.subtasks_json) {
+    const prevSubs = JSON.parse(current.subtasks_json || '[]');
+    const nextSubs = JSON.parse(next.subtasks_json || '[]');
+    auditChanges.push({
+      field: 'Subtarefas',
+      from: `${prevSubs.filter((s) => s.done).length}/${prevSubs.length}`,
+      to: `${nextSubs.filter((s) => s.done).length}/${nextSubs.length}`,
+    });
+  }
+  if (next.labels_json !== current.labels_json) {
+    auditChanges.push({ field: 'Etiquetas', from: 'anteriores', to: 'atualizadas' });
+  }
+  if (next.blocked_by_json !== current.blocked_by_json) {
+    auditChanges.push({ field: 'Bloqueadores', from: 'anteriores', to: 'atualizados' });
+  }
+
+  let auditLog = null;
+  if (auditChanges.length > 0 && typeof actorUser === 'object') {
+    const summary = auditChanges.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · ');
+    auditLog = recordProjectAudit({
+      projectId: current.project_id,
+      actorUser,
+      entityType: 'issue',
+      entityId: id,
+      entityLabel: current.key,
+      action: 'updated',
+      summary: `Atualizou ${current.key} (${next.title})`,
+      changes: auditChanges,
+    });
+  }
+
+  const updated = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(id));
+  return { issue: updated, activities: generatedActivities, auditLog };
+}
+
+function wouldCreateGroupCycle(groupId, candidateParentId) {
+  if (!candidateParentId) return false;
+  if (groupId === candidateParentId) return true;
+  let curr = candidateParentId;
+  const seen = new Set();
+  while (curr) {
+    if (curr === groupId || seen.has(curr)) return true;
+    seen.add(curr);
+    const row = db.prepare('SELECT parent_id FROM project_groups WHERE id = ?').get(curr);
+    curr = row?.parent_id || null;
+  }
+  return false;
+}
+
+async function handleApi(req, res, pathname) {
+  const method = req.method || 'GET';
+
+  if (method === 'GET' && pathname === '/api/health') {
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // --- AUTH ---
+  if (method === 'GET' && pathname === '/api/auth/me') {
+    return sendJson(res, 200, { user: getAuthenticatedUser(db, req) });
+  }
+
+  if (method === 'POST' && pathname === '/api/auth/register') {
+    const body = await readJsonBody(req);
+    const name = String(body.name || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const role = String(body.role || 'Membro').trim() || 'Membro';
+
+    if (name.length < 2) return sendJson(res, 400, { error: 'O nome deve ter pelo menos 2 caracteres.' });
+    if (!isValidEmail(email)) return sendJson(res, 400, { error: 'Indica um endereço de email válido.' });
+    if (password.length < 8) return sendJson(res, 400, { error: 'A palavra-passe deve ter pelo menos 8 caracteres.' });
+
+    const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    if (exists) return sendJson(res, 409, { error: 'Já existe uma conta registada com este email.' });
+
+    const id = crypto.randomUUID();
+    const passwordHash = hashPassword(password);
+    const initials = computeInitials(name);
+    const count = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+    const avatarColor = AVATAR_COLORS[count % AVATAR_COLORS.length];
+
+    // New accounts start with onboarding_completed = 0 and ZERO demo projects!
+    db.prepare(
+      'INSERT INTO users (id, name, email, password_hash, role, initials, avatar_color, onboarding_completed, preferences_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)'
+    ).run(id, name, email, passwordHash, role, initials, avatarColor, JSON.stringify(DEFAULT_PREFERENCES), new Date().toISOString());
+
+    const session = createSession(db, id);
+    const user = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
+
+    return sendJson(res, 201, { user }, { 'Set-Cookie': getSessionCookieHeader(session.token) });
+  }
+
+  if (method === 'POST' && pathname === '/api/auth/login') {
+    const body = await readJsonBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const rateKey = `${req.socket.remoteAddress || 'local'}:${email}`;
+
+    const rate = checkRateLimit(rateKey);
+    if (!rate.allowed) {
+      return sendJson(res, 429, { error: `Demasiadas tentativas falhadas. Tenta novamente em ${rate.retryAfterSec}s.` });
+    }
+
+    const row = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    if (!row || !verifyPassword(password, row.password_hash)) {
+      recordFailedLogin(rateKey);
+      return sendJson(res, 401, { error: 'Email ou palavra-passe incorretos.' });
+    }
+
+    clearFailedLogins(rateKey);
+    const session = createSession(db, row.id);
+    const user = sanitizeUser(row);
+
+    return sendJson(res, 200, { user }, { 'Set-Cookie': getSessionCookieHeader(session.token) });
+  }
+
+  if (method === 'POST' && pathname === '/api/auth/logout') {
+    deleteSessionByReq(db, req);
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': getClearSessionCookieHeader() });
+  }
+
+  const authUser = getAuthenticatedUser(db, req);
+  if (!authUser) {
+    return sendJson(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+  }
+
+  if (method === 'PATCH' && pathname === '/api/auth/preferences') {
+    const body = await readJsonBody(req);
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(authUser.id);
+    const current = sanitizeUser(row).preferences;
+    const next = { ...current, ...(body.preferences || {}) };
+    const nextName = body.name !== undefined ? String(body.name).trim() || row.name : row.name;
+    const nextRole = body.role !== undefined ? String(body.role).trim() || row.role : row.role;
+    const nextInitials = body.name !== undefined ? computeInitials(nextName) : row.initials;
+
+    db.prepare('UPDATE users SET name = ?, role = ?, initials = ?, preferences_json = ? WHERE id = ?').run(
+      nextName, nextRole, nextInitials, JSON.stringify(next), authUser.id
+    );
+
+    const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(authUser.id));
+    return sendJson(res, 200, { user: updated });
+  }
+
+  if (method === 'PATCH' && pathname === '/api/auth/password') {
+    const body = await readJsonBody(req);
+    const currentPassword = String(body.currentPassword || '');
+    const newPassword = String(body.newPassword || '');
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(authUser.id);
+
+    if (!verifyPassword(currentPassword, row.password_hash)) {
+      return sendJson(res, 401, { error: 'A palavra-passe atual está incorreta.' });
+    }
+    if (newPassword.length < 8) {
+      return sendJson(res, 400, { error: 'A nova palavra-passe deve ter pelo menos 8 caracteres.' });
+    }
+
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), authUser.id);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // --- ONBOARDING TOUR & OPTIONAL EXAMPLE ---
+  if (method === 'POST' && pathname === '/api/onboarding/complete') {
+    const body = await readJsonBody(req);
+    if (body.loadSample) {
+      createStarterSampleForUser(authUser.id);
+    } else {
+      db.prepare('UPDATE users SET onboarding_completed = 1 WHERE id = ?').run(authUser.id);
+    }
+    return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  if (method === 'POST' && pathname === '/api/onboarding/sample') {
+    createStarterSampleForUser(authUser.id);
+    return sendJson(res, 201, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  if (method === 'GET' && pathname === '/api/bootstrap') {
+    return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  // --- HIERARCHICAL PROJECT GROUPS (USER-OWNED) ---
+  if (method === 'POST' && pathname === '/api/groups') {
+    const body = await readJsonBody(req);
+    const name = String(body.name || '').trim();
+    if (!name) return sendJson(res, 400, { error: 'O nome do grupo é obrigatório.' });
+
+    const parentId = body.parentId || null;
+    if (parentId) {
+      const parent = db.prepare('SELECT id FROM project_groups WHERE id = ? AND owner_id = ?').get(parentId, authUser.id);
+      if (!parent) return sendJson(res, 404, { error: 'Grupo pai não encontrado.' });
+    }
+
+    const id = crypto.randomUUID();
+    const maxPos = db.prepare('SELECT MAX(position) as m FROM project_groups WHERE owner_id = ?').get(authUser.id)?.m || 0;
+
+    db.prepare(
+      'INSERT INTO project_groups (id, owner_id, name, description, color, icon, parent_id, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, authUser.id, name, String(body.description || ''), String(body.color || '#007CFF'), 'folder', parentId, maxPos + 100, new Date().toISOString());
+
+    const group = mapGroupRow(db.prepare('SELECT * FROM project_groups WHERE id = ?').get(id));
+    return sendJson(res, 201, { group });
+  }
+
+  const groupMatch = pathname.match(/^\/api\/groups\/([^/]+)$/);
+  if (groupMatch && method === 'PATCH') {
+    const id = groupMatch[1];
+    const current = db.prepare('SELECT * FROM project_groups WHERE id = ? AND owner_id = ?').get(id, authUser.id);
+    if (!current) return sendJson(res, 404, { error: 'Grupo não encontrado.' });
+
+    const body = await readJsonBody(req);
+    const parentId = body.parentId !== undefined ? body.parentId || null : current.parent_id;
+
+    if (parentId && wouldCreateGroupCycle(id, parentId)) {
+      return sendJson(res, 400, { error: 'Hierarquia inválida: um grupo não pode estar dentro de si próprio ou de um subgrupo.' });
+    }
+
+    const oldGroupPath = resolveGroupPath(id);
+    const name = body.name !== undefined ? String(body.name).trim() || current.name : current.name;
+    const description = body.description !== undefined ? String(body.description) : current.description;
+    const color = body.color !== undefined ? String(body.color) : current.color;
+
+    db.prepare('UPDATE project_groups SET name = ?, description = ?, color = ?, parent_id = ? WHERE id = ?').run(
+      name, description, color, parentId, id
+    );
+
+    const newGroupPath = resolveGroupPath(id);
+    const changes = [];
+    if (name !== current.name) changes.push({ field: 'Nome do Grupo', from: current.name, to: name });
+    if (parentId !== current.parent_id) changes.push({ field: 'Hierarquia', from: oldGroupPath, to: newGroupPath });
+    if (color !== current.color) changes.push({ field: 'Cor do Grupo', from: current.color, to: color });
+    if (description !== current.description) changes.push({ field: 'Descrição', from: current.description || '—', to: description || '—' });
+
+    if (changes.length > 0) {
+      const treeIds = collectGroupTreeIds(id);
+      const placeholders = treeIds.map(() => '?').join(',');
+      const affectedProjects = db
+        .prepare(`SELECT id FROM projects WHERE group_id IN (${placeholders})`)
+        .all(...treeIds);
+      for (const ap of affectedProjects) {
+        recordProjectAudit({
+          projectId: ap.id,
+          actorUser: authUser,
+          entityType: 'group',
+          entityId: id,
+          entityLabel: name,
+          action: 'updated',
+          summary: `Alterou o elemento de grupo "${name}" (${newGroupPath})`,
+          changes,
+        });
+      }
+    }
+
+    const group = mapGroupRow(db.prepare('SELECT * FROM project_groups WHERE id = ?').get(id));
+    return sendJson(res, 200, { group });
+  }
+
+  if (groupMatch && method === 'DELETE') {
+    const id = groupMatch[1];
+    const current = db.prepare('SELECT * FROM project_groups WHERE id = ? AND owner_id = ?').get(id, authUser.id);
+    if (!current) return sendJson(res, 404, { error: 'Grupo não encontrado.' });
+
+    const oldPath = resolveGroupPath(id);
+    const directProjects = db.prepare('SELECT id FROM projects WHERE group_id = ?').all(id);
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE project_groups SET parent_id = ? WHERE parent_id = ? AND owner_id = ?').run(current.parent_id, id, authUser.id);
+      db.prepare('UPDATE projects SET group_id = ? WHERE group_id = ?').run(current.parent_id, id);
+      db.prepare('DELETE FROM project_groups WHERE id = ?').run(id);
+      const newParentPath = resolveGroupPath(current.parent_id) || 'Raiz';
+      for (const dp of directProjects) {
+        recordProjectAudit({
+          projectId: dp.id,
+          actorUser: authUser,
+          entityType: 'group',
+          entityId: id,
+          entityLabel: current.name,
+          action: 'deleted',
+          summary: `Removeu o grupo "${current.name}" e moveu o projeto para ${newParentPath}`,
+          changes: [{ field: 'Grupo', from: oldPath, to: newParentPath }],
+        });
+      }
+      db.exec('COMMIT');
+      return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // --- PROJECTS (WITH MEMBERSHIP & PERMISSIONS) ---
+  if (method === 'POST' && pathname === '/api/projects') {
+    const body = await readJsonBody(req);
+    const rawKey = String(body.key || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    const name = String(body.name || '').trim();
+    if (!rawKey || !name) return sendJson(res, 400, { error: 'Prefixo e nome do projeto são obrigatórios.' });
+
+    const existing = db.prepare('SELECT id FROM projects WHERE key = ?').get(rawKey);
+    if (existing) return sendJson(res, 409, { error: `Já existe um projeto com o prefixo ${rawKey}.` });
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(
+        'INSERT INTO projects (id, group_id, key, name, description, color, wip_in_progress, wip_in_review, next_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        id,
+        body.groupId || null,
+        rawKey,
+        name,
+        String(body.description || ''),
+        String(body.color || '#007CFF'),
+        Math.max(1, Number(body.wipInProgress || 4)),
+        Math.max(1, Number(body.wipInReview || 3)),
+        1,
+        now
+      );
+
+      db.prepare(
+        'INSERT INTO project_members (id, project_id, user_id, role, can_invite, joined_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(crypto.randomUUID(), id, authUser.id, 'owner', 1, now);
+
+      const gPath = resolveGroupPath(body.groupId || null);
+      recordProjectAudit({
+        projectId: id,
+        actorUser: authUser,
+        actorRole: 'owner',
+        entityType: 'project',
+        entityId: id,
+        entityLabel: `${rawKey} · ${name}`,
+        action: 'created',
+        summary: gPath
+          ? `Criou o projeto ${rawKey} · ${name} no grupo ${gPath}`
+          : `Criou o projeto ${rawKey} · ${name}`,
+        changes: [{ field: 'Grupo', from: '—', to: gPath || 'Raiz (Sem grupo)' }],
+      });
+
+      db.exec('COMMIT');
+      const project = mapProjectRow(
+        db
+          .prepare(
+            `SELECT p.*, pm.role as my_role, pm.can_invite as my_can_invite
+             FROM projects p JOIN project_members pm ON pm.project_id = p.id
+             WHERE p.id = ? AND pm.user_id = ?`
+          )
+          .get(id, authUser.id)
+      );
+      return sendJson(res, 201, { project });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)$/);
+  if (projectMatch && method === 'PATCH') {
+    const id = projectMatch[1];
+    const member = getMemberRole(id, authUser.id);
+    if (!member) return sendJson(res, 404, { error: 'Projeto não encontrado.' });
+    if (!canManageProject(member)) {
+      return sendJson(res, 403, { error: 'Sem permissão: apenas Administradores ou Proprietário podem editar o projeto.' });
+    }
+
+    const current = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+    const body = await readJsonBody(req);
+    const name = body.name !== undefined ? String(body.name).trim() || current.name : current.name;
+    const description = body.description !== undefined ? String(body.description) : current.description;
+    const color = body.color !== undefined ? String(body.color) : current.color;
+    const groupId = body.groupId !== undefined ? body.groupId || null : current.group_id;
+    const wipInProgress = body.wipInProgress !== undefined ? Math.max(1, Number(body.wipInProgress)) : current.wip_in_progress;
+    const wipInReview = body.wipInReview !== undefined ? Math.max(1, Number(body.wipInReview)) : current.wip_in_review;
+
+    const oldGroupPath = resolveGroupPath(current.group_id);
+    db.prepare(
+      'UPDATE projects SET group_id = ?, name = ?, description = ?, color = ?, wip_in_progress = ?, wip_in_review = ? WHERE id = ?'
+    ).run(groupId, name, description, color, wipInProgress, wipInReview, id);
+
+    const newGroupPath = resolveGroupPath(groupId);
+    const changes = [];
+    if (name !== current.name) changes.push({ field: 'Nome', from: current.name, to: name });
+    if (groupId !== current.group_id) changes.push({ field: 'Grupo', from: oldGroupPath || 'Raiz', to: newGroupPath || 'Raiz' });
+    if (wipInProgress !== current.wip_in_progress) changes.push({ field: 'WIP Em Curso', from: current.wip_in_progress, to: wipInProgress });
+    if (wipInReview !== current.wip_in_review) changes.push({ field: 'WIP Revisão', from: current.wip_in_review, to: wipInReview });
+    if (color !== current.color) changes.push({ field: 'Cor', from: current.color, to: color });
+
+    if (changes.length > 0) {
+      recordProjectAudit({
+        projectId: id,
+        actorUser: authUser,
+        entityType: 'project',
+        entityId: id,
+        entityLabel: `${current.key} · ${name}`,
+        action: 'updated',
+        summary: `Atualizou definições de ${current.key} · ${name}`,
+        changes,
+      });
+    }
+
+    const project = mapProjectRow(
+      db
+        .prepare(
+          `SELECT p.*, pm.role as my_role, pm.can_invite as my_can_invite
+           FROM projects p JOIN project_members pm ON pm.project_id = p.id
+           WHERE p.id = ? AND pm.user_id = ?`
+        )
+        .get(id, authUser.id)
+    );
+    return sendJson(res, 200, { project });
+  }
+
+  if (projectMatch && method === 'DELETE') {
+    const id = projectMatch[1];
+    const member = getMemberRole(id, authUser.id);
+    if (!member) return sendJson(res, 404, { error: 'Projeto não encontrado.' });
+    if (member.role !== 'owner') {
+      return sendJson(res, 403, { error: 'Apenas o Proprietário pode eliminar o projeto.' });
+    }
+    db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+    return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  // --- PROJECT INVITATIONS & MEMBER PERMISSIONS ---
+  const projInviteMatch = pathname.match(/^\/api\/projects\/([^/]+)\/invitations$/);
+  if (projInviteMatch && method === 'POST') {
+    const projectId = projInviteMatch[1];
+    const member = getMemberRole(projectId, authUser.id);
+    if (!member) return sendJson(res, 404, { error: 'Projeto não encontrado.' });
+    if (!canInviteMembers(member)) {
+      return sendJson(res, 403, { error: 'Não tens permissão para convidar utilizadores para este projeto.' });
+    }
+
+    const body = await readJsonBody(req);
+    const inviteeEmail = String(body.email || '').trim().toLowerCase();
+    if (!isValidEmail(inviteeEmail)) {
+      return sendJson(res, 400, { error: 'Indica um email válido para o convite.' });
+    }
+
+    let role = ['admin', 'editor', 'viewer'].includes(body.role) ? body.role : 'editor';
+    // Non-admin/non-owner editors cannot escalate privileges to admin
+    if (!canManageProject(member) && role === 'admin') {
+      role = 'editor';
+    }
+    const canInvite = role === 'admin' ? 1 : body.canInvite ? 1 : 0;
+
+    // Check if already a member
+    const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(inviteeEmail);
+    if (existingUser && getMemberRole(projectId, existingUser.id)) {
+      return sendJson(res, 409, { error: 'Este utilizador já faz parte do projeto.' });
+    }
+
+    // Revoke older pending invites to same email in same project
+    db.prepare(
+      "UPDATE project_invitations SET status = 'revoked' WHERE project_id = ? AND LOWER(invitee_email) = LOWER(?) AND status = 'pending'"
+    ).run(projectId, inviteeEmail);
+
+    const token = `GIRO-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const id = crypto.randomUUID();
+
+    db.prepare(
+      'INSERT INTO project_invitations (id, project_id, inviter_id, invitee_email, token, role, can_invite, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, projectId, authUser.id, inviteeEmail, token, role, canInvite, 'pending', now.toISOString(), expiresAt);
+
+    recordProjectAudit({
+      projectId,
+      actorUser: authUser,
+      entityType: 'invitation',
+      entityId: id,
+      entityLabel: inviteeEmail,
+      action: 'created',
+      summary: `Convidou ${inviteeEmail} como ${role}${canInvite ? ' (pode convidar)' : ''}`,
+      changes: [{ field: 'Convite', from: '—', to: `${inviteeEmail} (${role})` }],
+    });
+
+    return sendJson(res, 201, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  const acceptInvMatch = pathname.match(/^\/api\/invitations\/([^/]+)\/accept$/);
+  if (acceptInvMatch && method === 'POST') {
+    const id = acceptInvMatch[1];
+    const inv = db.prepare('SELECT * FROM project_invitations WHERE id = ?').get(id);
+    if (!inv || inv.status !== 'pending') return sendJson(res, 404, { error: 'Convite não encontrado ou já utilizado.' });
+    if (inv.invitee_email.toLowerCase() !== authUser.email.toLowerCase()) {
+      return sendJson(res, 403, { error: 'Este convite pertence a outro endereço de email.' });
+    }
+    if (new Date(inv.expires_at).getTime() <= Date.now()) {
+      return sendJson(res, 410, { error: 'Este convite expirou.' });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const exists = getMemberRole(inv.project_id, authUser.id);
+      if (!exists) {
+        db.prepare(
+          'INSERT INTO project_members (id, project_id, user_id, role, can_invite, joined_at) VALUES (?, ?, ?, ?, ?, ?)'
+        ).run(crypto.randomUUID(), inv.project_id, authUser.id, inv.role, inv.can_invite, new Date().toISOString());
+      }
+      db.prepare("UPDATE project_invitations SET status = 'accepted' WHERE id = ?").run(id);
+      recordProjectAudit({
+        projectId: inv.project_id,
+        actorUser: authUser,
+        actorRole: inv.role,
+        entityType: 'member',
+        entityId: authUser.id,
+        entityLabel: authUser.name,
+        action: 'joined',
+        summary: `${authUser.name} aceitou o convite e entrou no projeto (${inv.role})`,
+        changes: [{ field: 'Papel', from: 'Convidado', to: inv.role }],
+      });
+      db.exec('COMMIT');
+      return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  const declineInvMatch = pathname.match(/^\/api\/invitations\/([^/]+)\/decline$/);
+  if (declineInvMatch && method === 'POST') {
+    const id = declineInvMatch[1];
+    const inv = db.prepare('SELECT * FROM project_invitations WHERE id = ?').get(id);
+    if (!inv) return sendJson(res, 404, { error: 'Convite não encontrado.' });
+    if (inv.invitee_email.toLowerCase() !== authUser.email.toLowerCase()) {
+      return sendJson(res, 403, { error: 'Sem permissão para recusar este convite.' });
+    }
+    db.prepare("UPDATE project_invitations SET status = 'revoked' WHERE id = ?").run(id);
+    recordProjectAudit({
+      projectId: inv.project_id,
+      actorUser: authUser,
+      entityType: 'invitation',
+      entityId: id,
+      entityLabel: inv.invitee_email,
+      action: 'revoked',
+      summary: `Revogou o convite enviado para ${inv.invitee_email}`,
+      changes: [{ field: 'Estado', from: 'Pendente', to: 'Revogado' }],
+    });
+    return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  if (method === 'POST' && pathname === '/api/invitations/accept-token') {
+    const body = await readJsonBody(req);
+    const token = String(body.token || '').trim().toUpperCase();
+    const inv = db.prepare('SELECT * FROM project_invitations WHERE UPPER(token) = ? AND status = ?').get(token, 'pending');
+    if (!inv) return sendJson(res, 404, { error: 'Código de convite inválido ou expirado.' });
+    if (inv.invitee_email.toLowerCase() !== authUser.email.toLowerCase()) {
+      return sendJson(res, 403, { error: `Este código foi emitido para ${inv.invitee_email}.` });
+    }
+    if (new Date(inv.expires_at).getTime() <= Date.now()) {
+      return sendJson(res, 410, { error: 'Este código de convite expirou.' });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!getMemberRole(inv.project_id, authUser.id)) {
+        db.prepare(
+          'INSERT INTO project_members (id, project_id, user_id, role, can_invite, joined_at) VALUES (?, ?, ?, ?, ?, ?)'
+        ).run(crypto.randomUUID(), inv.project_id, authUser.id, inv.role, inv.can_invite, new Date().toISOString());
+      }
+      db.prepare("UPDATE project_invitations SET status = 'accepted' WHERE id = ?").run(inv.id);
+      recordProjectAudit({
+        projectId: inv.project_id,
+        actorUser: authUser,
+        actorRole: inv.role,
+        entityType: 'member',
+        entityId: authUser.id,
+        entityLabel: authUser.name,
+        action: 'joined',
+        summary: `${authUser.name} entrou no projeto via código (${inv.role})`,
+        changes: [{ field: 'Papel', from: 'Convidado', to: inv.role }],
+      });
+      db.exec('COMMIT');
+      return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  const invMatch = pathname.match(/^\/api\/invitations\/([^/]+)$/);
+  if (invMatch && method === 'DELETE') {
+    const id = invMatch[1];
+    const inv = db.prepare('SELECT * FROM project_invitations WHERE id = ?').get(id);
+    if (!inv) return sendJson(res, 404, { error: 'Convite não encontrado.' });
+    const member = getMemberRole(inv.project_id, authUser.id);
+    if (!canInviteMembers(member)) {
+      return sendJson(res, 403, { error: 'Sem permissão para revogar convites.' });
+    }
+    db.prepare("UPDATE project_invitations SET status = 'revoked' WHERE id = ?").run(id);
+    recordProjectAudit({
+      projectId: inv.project_id,
+      actorUser: authUser,
+      entityType: 'invitation',
+      entityId: id,
+      entityLabel: inv.invitee_email,
+      action: 'revoked',
+      summary: `Revogou o convite enviado para ${inv.invitee_email}`,
+      changes: [{ field: 'Estado', from: 'Pendente', to: 'Revogado' }],
+    });
+    return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  const memberMatch = pathname.match(/^\/api\/projects\/([^/]+)\/members\/([^/]+)$/);
+  if (memberMatch && method === 'PATCH') {
+    const [, projectId, memberId] = memberMatch;
+    const caller = getMemberRole(projectId, authUser.id);
+    if (!canManageProject(caller)) {
+      return sendJson(res, 403, { error: 'Apenas Proprietário ou Administradores podem alterar permissões.' });
+    }
+    const target = db.prepare('SELECT * FROM project_members WHERE id = ? AND project_id = ?').get(memberId, projectId);
+    if (!target) return sendJson(res, 404, { error: 'Membro não encontrado.' });
+    if (target.role === 'owner') {
+      return sendJson(res, 403, { error: 'Não é possível alterar as permissões do Proprietário.' });
+    }
+
+    const body = await readJsonBody(req);
+    const nextRole = ['admin', 'editor', 'viewer'].includes(body.role) ? body.role : target.role;
+    const nextCanInvite =
+      nextRole === 'admin' ? 1 : body.canInvite !== undefined ? (body.canInvite ? 1 : 0) : target.can_invite;
+
+    db.prepare('UPDATE project_members SET role = ?, can_invite = ? WHERE id = ?').run(nextRole, nextCanInvite, memberId);
+    const targetUser = db.prepare('SELECT name, email FROM users WHERE id = ?').get(target.user_id);
+    recordProjectAudit({
+      projectId,
+      actorUser: authUser,
+      entityType: 'member',
+      entityId: target.user_id,
+      entityLabel: targetUser?.name || targetUser?.email || 'Membro',
+      action: 'updated',
+      summary: `Alterou permissões de ${targetUser?.name || 'membro'}`,
+      changes: [
+        ...(nextRole !== target.role ? [{ field: 'Papel', from: target.role, to: nextRole }] : []),
+        ...(nextCanInvite !== target.can_invite ? [{ field: 'Pode convidar', from: target.can_invite ? 'Sim' : 'Não', to: nextCanInvite ? 'Sim' : 'Não' }] : []),
+      ],
+    });
+    return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  if (memberMatch && method === 'DELETE') {
+    const [, projectId, memberId] = memberMatch;
+    const caller = getMemberRole(projectId, authUser.id);
+    const target = db.prepare('SELECT * FROM project_members WHERE id = ? AND project_id = ?').get(memberId, projectId);
+    if (!target) return sendJson(res, 404, { error: 'Membro não encontrado.' });
+    if (target.role === 'owner') {
+      return sendJson(res, 403, { error: 'O Proprietário não pode ser removido do projeto.' });
+    }
+    const isSelf = target.user_id === authUser.id;
+    if (!isSelf && !canManageProject(caller)) {
+      return sendJson(res, 403, { error: 'Sem permissão para remover membros.' });
+    }
+    const targetUser = db.prepare('SELECT name FROM users WHERE id = ?').get(target.user_id);
+    db.prepare('DELETE FROM project_members WHERE id = ?').run(memberId);
+    recordProjectAudit({
+      projectId,
+      actorUser: authUser,
+      entityType: 'member',
+      entityId: target.user_id,
+      entityLabel: targetUser?.name || 'Membro',
+      action: 'removed',
+      summary: isSelf ? `${authUser.name} saiu do projeto` : `Removeu ${targetUser?.name || 'membro'} do projeto`,
+      changes: [{ field: 'Membro', from: target.role, to: 'Removido' }],
+    });
+    return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+  }
+
+  // --- ISSUES (PERMISSION GUARDED) ---
+  if (method === 'POST' && pathname === '/api/issues/bulk') {
+    const body = await readJsonBody(req);
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    if (ids.length === 0) return sendJson(res, 400, { error: 'Nenhuma tarefa selecionada.' });
+
+    for (const id of ids) {
+      const row = db.prepare('SELECT project_id FROM issues WHERE id = ?').get(id);
+      if (row) {
+        const m = getMemberRole(row.project_id, authUser.id);
+        if (!canEditContent(m)) {
+          return sendJson(res, 403, { error: 'Apenas leitura: não tens permissão para alterar tarefas neste projeto.' });
+        }
+      }
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (body.action === 'delete') {
+        const del = db.prepare('DELETE FROM issues WHERE id = ?');
+        for (const id of ids) {
+          const row = db.prepare('SELECT project_id, key, title FROM issues WHERE id = ?').get(id);
+          if (row) {
+            recordProjectAudit({
+              projectId: row.project_id,
+              actorUser: authUser,
+              entityType: 'issue',
+              entityId: id,
+              entityLabel: row.key,
+              action: 'deleted',
+              summary: `Eliminou em lote ${row.key} (${row.title})`,
+              changes: [{ field: 'Tarefa', from: row.key, to: 'Eliminada' }],
+            });
+          }
+          del.run(id);
+        }
+        db.exec('COMMIT');
+        return sendJson(res, 200, { deletedIds: ids });
+      }
+
+      const updatedIssues = [];
+      const newActivities = [];
+      const auditLogs = [];
+      for (const id of ids) {
+        const resUpdate = updateIssueRow(id, body.patch || {}, authUser);
+        if (resUpdate) {
+          updatedIssues.push(resUpdate.issue);
+          newActivities.push(...resUpdate.activities);
+          if (resUpdate.auditLog) auditLogs.push(resUpdate.auditLog);
+        }
+      }
+      db.exec('COMMIT');
+      return sendJson(res, 200, { issues: updatedIssues, activities: newActivities, auditLogs });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/issues') {
+    const body = await readJsonBody(req);
+    const title = String(body.title || '').trim();
+    if (!title) return sendJson(res, 400, { error: 'O título da tarefa é obrigatório.' });
+    if (!body.projectId) return sendJson(res, 400, { error: 'Projeto obrigatório.' });
+
+    const member = getMemberRole(body.projectId, authUser.id);
+    if (!member) return sendJson(res, 404, { error: 'Projeto não encontrado.' });
+    if (!canEditContent(member)) {
+      return sendJson(res, 403, { error: 'Apenas leitura: observadores não podem criar tarefas.' });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(body.projectId);
+      const keyNumber = project.next_number;
+      const key = `${project.key}-${keyNumber}`;
+      db.prepare('UPDATE projects SET next_number = ? WHERE id = ?').run(keyNumber + 1, project.id);
+
+      const maxPosRow = db.prepare('SELECT MAX(position) as maxPos FROM issues WHERE status = ?').get(body.status || 'todo');
+      const position = (maxPosRow?.maxPos || 0) + 100;
+      const now = new Date().toISOString();
+      const id = body.id || crypto.randomUUID();
+
+      db.prepare(`
+        INSERT INTO issues (
+          id, project_id, key, title, description, status, priority, type,
+          assignee_id, sprint_id, estimate, due_date, labels_json, subtasks_json,
+          blocked_by_json, position, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id, project.id, key, title, String(body.description || ''), body.status || 'todo',
+        body.priority || 'medium', body.type || 'feature', body.assigneeId ?? null,
+        body.sprintId ?? null, body.estimate ?? null, body.dueDate ?? null,
+        JSON.stringify(body.labels || []), JSON.stringify(body.subtasks || []),
+        JSON.stringify(body.blockedBy || []), body.position ?? position, now, now
+      );
+
+      const act = addSystemActivity(id, authUser.id, `Criou ${key}`);
+      const auditLog = recordProjectAudit({
+        projectId: project.id,
+        actorUser: authUser,
+        entityType: 'issue',
+        entityId: id,
+        entityLabel: key,
+        action: 'created',
+        summary: `Criou a tarefa ${key}: "${title}"`,
+        changes: [{ field: 'Estado inicial', from: '—', to: STATUS_LABELS[body.status || 'todo'] || 'Por Fazer' }],
+      });
+      db.exec('COMMIT');
+
+      const issue = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(id));
+      return sendJson(res, 201, { issue, activity: act, auditLog, nextNumber: keyNumber + 1 });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  const issueActMatch = pathname.match(/^\/api\/issues\/([^/]+)\/activities$/);
+  if (issueActMatch && method === 'POST') {
+    const issueId = issueActMatch[1];
+    const row = db.prepare('SELECT id, project_id, key FROM issues WHERE id = ?').get(issueId);
+    if (!row) return sendJson(res, 404, { error: 'Tarefa não encontrada.' });
+    const member = getMemberRole(row.project_id, authUser.id);
+    if (!member) return sendJson(res, 403, { error: 'Sem acesso a este projeto.' });
+
+    const body = await readJsonBody(req);
+    const content = String(body.content || '').trim();
+    if (!content) return sendJson(res, 400, { error: 'Comentário vazio.' });
+
+    const act = {
+      id: crypto.randomUUID(),
+      issueId,
+      userId: authUser.id,
+      kind: 'comment',
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    db.prepare('INSERT INTO activities (id, issue_id, user_id, kind, content, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      act.id, act.issueId, act.userId, act.kind, act.content, act.createdAt
+    );
+    db.prepare('UPDATE issues SET updated_at = ? WHERE id = ?').run(act.createdAt, issueId);
+
+    const auditLog = recordProjectAudit({
+      projectId: row.project_id,
+      actorUser: authUser,
+      entityType: 'issue',
+      entityId: issueId,
+      entityLabel: row.key,
+      action: 'commented',
+      summary: `Comentou em ${row.key}: "${content.slice(0, 60)}${content.length > 60 ? '...' : ''}"`,
+      changes: [],
+    });
+
+    return sendJson(res, 201, { activity: act, auditLog });
+  }
+
+  const issueMatch = pathname.match(/^\/api\/issues\/([^/]+)$/);
+  if (issueMatch && method === 'PATCH') {
+    const id = issueMatch[1];
+    const existing = db.prepare('SELECT project_id FROM issues WHERE id = ?').get(id);
+    if (!existing) return sendJson(res, 404, { error: 'Tarefa não encontrada.' });
+    const member = getMemberRole(existing.project_id, authUser.id);
+    if (!canEditContent(member)) {
+      return sendJson(res, 403, { error: 'Apenas leitura: não tens permissão para editar tarefas.' });
+    }
+    const body = await readJsonBody(req);
+    const result = updateIssueRow(id, body, authUser);
+    return sendJson(res, 200, result);
+  }
+
+  if (issueMatch && method === 'DELETE') {
+    const id = issueMatch[1];
+    const existing = db.prepare('SELECT project_id, key, title FROM issues WHERE id = ?').get(id);
+    if (!existing) return sendJson(res, 404, { error: 'Tarefa não encontrada.' });
+    const member = getMemberRole(existing.project_id, authUser.id);
+    if (!canEditContent(member)) {
+      return sendJson(res, 403, { error: 'Apenas leitura: não tens permissão para eliminar tarefas.' });
+    }
+    const auditLog = recordProjectAudit({
+      projectId: existing.project_id,
+      actorUser: authUser,
+      entityType: 'issue',
+      entityId: id,
+      entityLabel: existing.key,
+      action: 'deleted',
+      summary: `Eliminou a tarefa ${existing.key} (${existing.title})`,
+      changes: [{ field: 'Tarefa', from: existing.key, to: 'Eliminada' }],
+    });
+    db.prepare('DELETE FROM issues WHERE id = ?').run(id);
+    return sendJson(res, 200, { deletedId: id, auditLog });
+  }
+
+  // --- SPRINTS ---
+  if (method === 'POST' && pathname === '/api/sprints') {
+    const body = await readJsonBody(req);
+    const name = String(body.name || '').trim();
+    const projectId = body.projectId;
+    if (!name || !projectId) return sendJson(res, 400, { error: 'Nome e projeto são obrigatórios.' });
+
+    const member = getMemberRole(projectId, authUser.id);
+    if (!canEditContent(member)) {
+      return sendJson(res, 403, { error: 'Sem permissão para criar ciclos neste projeto.' });
+    }
+
+    const sprint = {
+      id: crypto.randomUUID(),
+      projectId,
+      name,
+      goal: String(body.goal || ''),
+      status: body.status || 'planned',
+      startDate: body.startDate || null,
+      endDate: body.endDate || null,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (sprint.status === 'active') {
+        db.prepare("UPDATE sprints SET status = 'completed' WHERE project_id = ? AND status = 'active'").run(projectId);
+      }
+      db.prepare(
+        'INSERT INTO sprints (id, project_id, name, goal, status, start_date, end_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(sprint.id, sprint.projectId, sprint.name, sprint.goal, sprint.status, sprint.startDate, sprint.endDate, sprint.createdAt);
+
+      const auditLog = recordProjectAudit({
+        projectId,
+        actorUser: authUser,
+        entityType: 'sprint',
+        entityId: sprint.id,
+        entityLabel: sprint.name,
+        action: 'created',
+        summary: `Criou o ciclo "${sprint.name}" (${sprint.status})`,
+        changes: [{ field: 'Estado', from: '—', to: sprint.status }],
+      });
+
+      db.exec('COMMIT');
+      return sendJson(res, 201, { sprint, auditLog });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  const sprintMatch = pathname.match(/^\/api\/sprints\/([^/]+)$/);
+  if (sprintMatch && method === 'PATCH') {
+    const id = sprintMatch[1];
+    const current = db.prepare('SELECT * FROM sprints WHERE id = ?').get(id);
+    if (!current) return sendJson(res, 404, { error: 'Ciclo não encontrado.' });
+
+    const member = getMemberRole(current.project_id, authUser.id);
+    if (!canEditContent(member)) {
+      return sendJson(res, 403, { error: 'Sem permissão para alterar ciclos neste projeto.' });
+    }
+
+    const body = await readJsonBody(req);
+    const nextStatus = body.status || current.status;
+    const nextName = body.name !== undefined ? String(body.name).trim() || current.name : current.name;
+    const nextGoal = body.goal !== undefined ? String(body.goal) : current.goal;
+    const nextStart = body.startDate !== undefined ? body.startDate : current.start_date;
+    const nextEnd = body.endDate !== undefined ? body.endDate : current.end_date;
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (nextStatus === 'active' && current.status !== 'active') {
+        db.prepare("UPDATE sprints SET status = 'completed' WHERE project_id = ? AND status = 'active' AND id != ?").run(
+          current.project_id, id
+        );
+      }
+
+      db.prepare('UPDATE sprints SET name = ?, goal = ?, status = ?, start_date = ?, end_date = ? WHERE id = ?').run(
+        nextName, nextGoal, nextStatus, nextStart, nextEnd, id
+      );
+
+      if (nextStatus === 'completed' && body.moveUnfinishedTo !== undefined) {
+        const target = body.moveUnfinishedTo || null;
+        db.prepare(
+          "UPDATE issues SET sprint_id = ?, updated_at = ? WHERE sprint_id = ? AND status NOT IN ('done', 'canceled')"
+        ).run(target, new Date().toISOString(), id);
+      }
+
+      const spChanges = [];
+      if (nextStatus !== current.status) spChanges.push({ field: 'Estado', from: current.status, to: nextStatus });
+      if (nextName !== current.name) spChanges.push({ field: 'Nome', from: current.name, to: nextName });
+      if (spChanges.length > 0) {
+        recordProjectAudit({
+          projectId: current.project_id,
+          actorUser: authUser,
+          entityType: 'sprint',
+          entityId: id,
+          entityLabel: nextName,
+          action: nextStatus === 'completed' ? 'completed' : 'updated',
+          summary:
+            nextStatus === 'completed'
+              ? `Concluiu o ciclo "${nextName}"`
+              : `Atualizou o ciclo "${nextName}"`,
+          changes: spChanges,
+        });
+      }
+
+      db.exec('COMMIT');
+      return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/labels') {
+    const body = await readJsonBody(req);
+    const name = String(body.name || '').trim();
+    if (!name) return sendJson(res, 400, { error: 'Nome da etiqueta é obrigatório.' });
+    const label = { id: crypto.randomUUID(), name, color: String(body.color || '#007CFF') };
+    db.prepare('INSERT INTO labels (id, name, color) VALUES (?, ?, ?)').run(label.id, label.name, label.color);
+    return sendJson(res, 201, { label });
+  }
+
+  return sendJson(res, 404, { error: 'Endpoint não encontrado.' });
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+};
+
+async function startServer() {
+  let vite = null;
+  if (!IS_PROD) {
+    const { createServer } = await import('vite');
+    vite = await createServer({ root: ROOT_DIR, server: { middlewareMode: true }, appType: 'spa' });
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const parsedUrl = new URL(req.url || '/', `http://localhost:${PORT}`);
+      const pathname = parsedUrl.pathname;
+
+      if (pathname.startsWith('/api/')) {
+        await handleApi(req, res, pathname);
+        return;
+      }
+
+      if (!IS_PROD && vite) {
+        vite.middlewares(req, res, () => {
+          res.statusCode = 404;
+          res.end('Not Found');
+        });
+        return;
+      }
+
+      const safePath = pathname === '/' ? '/index.html' : pathname;
+      let filePath = path.join(DIST_DIR, safePath);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(DIST_DIR, 'index.html');
+      }
+      const ext = path.extname(filePath);
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      fs.createReadStream(filePath).pipe(res);
+    } catch (err) {
+      console.error('[Giro Server Error]', err);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err?.message || 'Erro interno do servidor.' });
+      }
+    }
+  });
+
+  server.listen(PORT, () => {
+    console.log(`\n  ⚡ Giro a correr em http://localhost:${PORT}\n`);
+  });
+}
+
+startServer();
