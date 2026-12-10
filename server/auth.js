@@ -46,14 +46,26 @@ function isSecureRequest(req) {
   return origin.startsWith('https://') || referer.startsWith('https://');
 }
 
-function extractSessionToken(req) {
+export function extractSessionToken(req, { allowQueryToken = false } = {}) {
   const authHeader = String(req?.headers?.authorization || '');
   if (authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.slice(7).trim();
     if (bearer) return bearer;
   }
   const cookies = parseCookies(req);
-  return cookies[SESSION_COOKIE_NAME] || null;
+  if (cookies[SESSION_COOKIE_NAME]) {
+    return cookies[SESSION_COOKIE_NAME];
+  }
+  if (allowQueryToken && req?.url) {
+    try {
+      const parsed = new URL(req.url, 'http://localhost');
+      const tokenParam = parsed.searchParams.get('token');
+      if (tokenParam) return tokenParam.trim();
+    } catch {
+      // ignore malformed URL
+    }
+  }
+  return null;
 }
 
 export function getSessionCookieHeader(
@@ -75,27 +87,29 @@ export function getClearSessionCookieHeader(req = null) {
   return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
-export function createSession(db, userId) {
+export function createSession(db, userId, userAgent = '') {
   const token = crypto.randomBytes(32).toString('hex');
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const now = new Date();
+  const nowIso = now.toISOString();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
+  const safeUa = String(userAgent || '').trim().slice(0, 300);
 
   db.prepare(
-    'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(crypto.randomUUID(), userId, tokenHash, expiresAt, now.toISOString());
+    'INSERT INTO sessions (id, user_id, token_hash, user_agent, last_active_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(crypto.randomUUID(), userId, tokenHash, safeUa, nowIso, expiresAt, nowIso);
 
   return { token, expiresAt };
 }
 
-export function getAuthenticatedUser(db, req) {
-  const token = extractSessionToken(req);
+export function getAuthenticatedUser(db, req, options = {}) {
+  const token = extractSessionToken(req, options);
   if (!token) return null;
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const row = db
     .prepare(
-      `SELECT u.*, s.id as session_id, s.expires_at
+      `SELECT u.*, s.id as session_id, s.expires_at, s.last_active_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`
@@ -108,7 +122,43 @@ export function getAuthenticatedUser(db, req) {
     return null;
   }
 
-  return sanitizeUser(row);
+  // Throttle last_active_at updates to at most once every 60 seconds
+  const lastActiveMs = row.last_active_at ? new Date(row.last_active_at).getTime() : 0;
+  if (!lastActiveMs || Date.now() - lastActiveMs > 60_000) {
+    db.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').run(new Date().toISOString(), row.session_id);
+  }
+
+  const user = sanitizeUser(row);
+  if (user) {
+    user.currentSessionId = row.session_id;
+  }
+  return user;
+}
+
+export function listUserSessions(db, userId, currentSessionId = null) {
+  const nowIso = new Date().toISOString();
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?').run(userId, nowIso);
+  return db
+    .prepare(
+      `SELECT id, user_agent, last_active_at, expires_at, created_at
+       FROM sessions
+       WHERE user_id = ?
+       ORDER BY COALESCE(NULLIF(last_active_at, ''), created_at) DESC`
+    )
+    .all(userId)
+    .map((s) => ({
+      id: s.id,
+      userAgent: s.user_agent || 'Navegador / API Client',
+      lastActiveAt: s.last_active_at || s.created_at,
+      expiresAt: s.expires_at,
+      createdAt: s.created_at,
+      isCurrent: Boolean(currentSessionId && s.id === currentSessionId),
+    }));
+}
+
+export function revokeUserSession(db, userId, sessionId) {
+  const res = db.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').run(sessionId, userId);
+  return Number(res.changes || 0) > 0;
 }
 
 export function deleteSessionByReq(db, req) {

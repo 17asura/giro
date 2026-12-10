@@ -7,6 +7,11 @@ export interface PaletteDefinition {
   description: string;
   primary: string;
   secondary: string;
+  darkBg: string;
+  darkPaper: string;
+  darkElevated: string;
+  lightBg: string;
+  lightPaper: string;
   gradientDark: string;
   gradientLight: string;
 }
@@ -20,26 +25,41 @@ export const THEME_PALETTES: Record<ThemePaletteId, PaletteDefinition> = {
     description: 'Azul elétrico puro com preto absoluto ou branco limpo',
     primary: '#007CFF',
     secondary: '#38A3FF',
+    darkBg: '#000000',
+    darkPaper: '#070A10',
+    darkElevated: '#0B101A',
+    lightBg: '#FFFFFF',
+    lightPaper: '#F6F9FE',
     gradientDark: 'linear-gradient(135deg, #007CFF 0%, #4DA6FF 100%)',
     gradientLight: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
   },
   arctic: {
     id: 'arctic',
     name: 'Azul Gelo & Contraste',
-    description: 'Azul luminoso com degradé celeste de alto contraste',
-    primary: '#007CFF',
-    secondary: '#66B5FF',
-    gradientDark: 'linear-gradient(135deg, #007CFF 0%, #7CC4FF 100%)',
-    gradientLight: 'linear-gradient(135deg, #2993FF 0%, #0062D1 100%)',
+    description: 'Azul luminoso com ciano ártico e superfícies glaciais',
+    primary: '#008CFF',
+    secondary: '#00B8D9',
+    darkBg: '#030812',
+    darkPaper: '#091322',
+    darkElevated: '#0F1C2F',
+    lightBg: '#F8FBFF',
+    lightPaper: '#EEF5FE',
+    gradientDark: 'linear-gradient(135deg, #008CFF 0%, #38D2FF 100%)',
+    gradientLight: 'linear-gradient(135deg, #008CFF 0%, #0066CC 100%)',
   },
   cobalt: {
     id: 'cobalt',
     name: 'Azul Cobalto Profundo',
-    description: 'Azul elétrico fundido com azul cobalto intenso',
-    primary: '#007CFF',
-    secondary: '#0052CC',
-    gradientDark: 'linear-gradient(135deg, #007CFF 0%, #0047B3 100%)',
-    gradientLight: 'linear-gradient(135deg, #007CFF 0%, #003D99 100%)',
+    description: 'Cobalto executivo de alto contraste sobre tinta noturna',
+    primary: '#005CE6',
+    secondary: '#007CFF',
+    darkBg: '#02040A',
+    darkPaper: '#070C18',
+    darkElevated: '#0D1528',
+    lightBg: '#FFFFFF',
+    lightPaper: '#F1F5FC',
+    gradientDark: 'linear-gradient(135deg, #007CFF 0%, #0044B8 100%)',
+    gradientLight: 'linear-gradient(135deg, #005CE6 0%, #003899 100%)',
   },
 };
 
@@ -58,17 +78,17 @@ export function buildGiroTheme(
   const gradient = isDark ? palette.gradientDark : palette.gradientLight;
   const durationBase = motionLevel === 'reduced' ? 0 : motionLevel === 'subtle' ? 140 : 210;
   const easeOut = 'cubic-bezier(0.23, 1, 0.32, 1)';
-  const surfaceBorder = isDark ? alpha('#007CFF', 0.16) : alpha('#007CFF', 0.15);
+  const surfaceBorder = isDark ? alpha(palette.primary, 0.18) : alpha(palette.primary, 0.16);
   const neutralBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(5, 10, 20, 0.08)';
-  const elevatedSurface = isDark ? '#0B101A' : '#FFFFFF';
+  const elevatedSurface = isDark ? palette.darkElevated : '#FFFFFF';
 
   return createTheme({
     palette: {
       mode,
       primary: {
         main: palette.primary,
-        light: '#4DA6FF',
-        dark: '#0052CC',
+        light: palette.secondary,
+        dark: '#0047B3',
         contrastText: '#FFFFFF',
       },
       secondary: {
@@ -76,8 +96,8 @@ export function buildGiroTheme(
         contrastText: '#FFFFFF',
       },
       background: {
-        default: isDark ? '#000000' : '#FFFFFF',
-        paper: isDark ? '#070A10' : '#F6F9FE',
+        default: isDark ? palette.darkBg : palette.lightBg,
+        paper: isDark ? palette.darkPaper : palette.lightPaper,
       },
       text: {
         primary: isDark ? '#FFFFFF' : '#050A14',
@@ -143,15 +163,15 @@ export function buildGiroTheme(
           ':root': {
             '--giro-primary': palette.primary,
             '--giro-primary-light': palette.secondary,
-            '--giro-bg': isDark ? '#000000' : '#FFFFFF',
-            '--giro-paper': isDark ? '#070A10' : '#F6F9FE',
+            '--giro-bg': isDark ? palette.darkBg : palette.lightBg,
+            '--giro-paper': isDark ? palette.darkPaper : palette.lightPaper,
             '--giro-elevated': elevatedSurface,
             '--giro-border': surfaceBorder,
             '--giro-neutral-border': neutralBorder,
             colorScheme: mode,
           },
           body: {
-            backgroundColor: isDark ? '#000000' : '#FFFFFF',
+            backgroundColor: isDark ? palette.darkBg : palette.lightBg,
             color: isDark ? '#FFFFFF' : '#050A14',
             WebkitFontSmoothing: 'antialiased',
             MozOsxFontSmoothing: 'grayscale',
@@ -197,7 +217,7 @@ export function buildGiroTheme(
             },
           },
           outlined: {
-            borderColor: isDark ? alpha('#007CFF', 0.24) : alpha('#007CFF', 0.22),
+            borderColor: isDark ? alpha(palette.primary, 0.25) : alpha(palette.primary, 0.23),
             '@media (hover: hover) and (pointer: fine)': {
               '&:hover': {
                 borderColor: alpha(palette.primary, 0.55),

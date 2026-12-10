@@ -24,6 +24,7 @@ import { alpha, useTheme } from '@mui/material/styles';
 import {
   AddRounded,
   BoltRounded,
+  BookmarkRounded,
   CalendarMonthRounded,
   ChevronLeftRounded,
   ChevronRightRounded,
@@ -33,7 +34,6 @@ import {
   DeleteOutlineRounded,
   EditRounded,
   ExpandMoreRounded,
-  ExploreRounded,
   FolderRounded,
   GroupAddRounded,
   HistoryRounded,
@@ -52,7 +52,7 @@ import {
   ViewKanbanRounded,
   ViewListRounded,
 } from '@mui/icons-material';
-import type { Project, ProjectGroup, ScopeSelection, User, ViewMode } from '../types';
+import type { Project, ProjectGroup, SavedView, ScopeSelection, User, ViewMode } from '../types';
 import { GiroLogo } from './Icons';
 
 interface SidebarProps {
@@ -78,7 +78,10 @@ interface SidebarProps {
   onOpenCommandPalette: () => void;
   onOpenShortcuts: () => void;
   onOpenSettings: () => void;
-  onOpenTour: () => void;
+  onOpenTour?: () => void;
+  savedViews?: SavedView[];
+  onSelectSavedView?: (sv: SavedView) => void;
+  onDeleteSavedView?: (id: string) => void;
   onOpenInvites: () => void;
   onOpenTeamModal: (project: Project) => void;
   onOpenGroupModal: (group?: ProjectGroup | null, defaultParentId?: string | null) => void;
@@ -111,7 +114,10 @@ export function Sidebar({
   onOpenCommandPalette,
   onOpenShortcuts,
   onOpenSettings,
-  onOpenTour,
+  onOpenTour: _onOpenTour,
+  savedViews = [],
+  onSelectSavedView,
+  onDeleteSavedView,
   onOpenInvites,
   onOpenTeamModal,
   onOpenGroupModal,
@@ -712,6 +718,71 @@ export function Sidebar({
 
         <Divider sx={{ my: 1.15 }} />
 
+        {!collapsed && savedViews.length > 0 && (
+          <Box sx={{ mb: 1.15 }}>
+            <Typography
+              variant="caption"
+              sx={{
+                px: 1.25,
+                pb: 0.4,
+                display: 'block',
+                fontWeight: 700,
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+                color: 'text.secondary',
+                fontSize: '0.64rem',
+              }}
+            >
+              Vistas Guardadas
+            </Typography>
+            <List sx={{ py: 0.2 }}>
+              {savedViews.map((sv) => (
+                <ListItemButton
+                  key={sv.id}
+                  onClick={() => {
+                    onSelectSavedView?.(sv);
+                    onMobileClose?.();
+                  }}
+                  sx={{
+                    ...activeNavSx(false),
+                    py: 0.45,
+                    pr: 0.75,
+                    '&:hover .saved-view-del': { opacity: 1 },
+                  }}
+                >
+                  <ListItemIcon sx={{ minWidth: 26, color: 'primary.main' }}>
+                    <BookmarkRounded sx={{ fontSize: 15 }} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={sv.name}
+                    slotProps={{
+                      primary: {
+                        noWrap: true,
+                        sx: { fontSize: '0.78rem', fontWeight: 600 },
+                      },
+                    }}
+                  />
+                  {onDeleteSavedView && (
+                    <IconButton
+                      size="small"
+                      className="saved-view-del"
+                      aria-label={`Remover vista ${sv.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteSavedView(sv.id);
+                      }}
+                      sx={{ opacity: { xs: 0.85, md: 0 }, p: 0.3, color: 'text.secondary' }}
+                    >
+                      <DeleteOutlineRounded sx={{ fontSize: 14 }} />
+                    </IconButton>
+                  )}
+                </ListItemButton>
+              ))}
+            </List>
+            <Divider sx={{ mt: 0.9 }} />
+          </Box>
+        )}
+
         {!collapsed && (
           <Stack
             direction="row"
@@ -812,6 +883,7 @@ export function Sidebar({
       </Box>
 
       {/* Invitations Banner */}
+      {/* Invites Alert Banner (Only shown when pending invites exist) */}
       {pendingInvitesCount > 0 && !collapsed && (
         <Box sx={{ px: 1.5, pb: 1 }}>
           <Button
@@ -839,34 +911,6 @@ export function Sidebar({
             }}
           >
             {pendingInvitesCount} Convite{pendingInvitesCount > 1 ? 's' : ''} de Equipa
-          </Button>
-        </Box>
-      )}
-
-      {/* Tour Shortcut */}
-      {!collapsed && (
-        <Box sx={{ px: 1.5, pb: 1 }}>
-          <Button
-            fullWidth
-            size="small"
-            variant="outlined"
-            startIcon={<ExploreRounded fontSize="small" />}
-            onClick={() => {
-              onOpenTour();
-              onMobileClose?.();
-            }}
-            sx={{
-              justifyContent: 'flex-start',
-              minHeight: 34,
-              px: 1.4,
-              borderRadius: 2,
-              fontSize: '0.73rem',
-              fontWeight: 700,
-              borderColor: alpha(theme.palette.primary.main, 0.25),
-              color: 'primary.main',
-            }}
-          >
-            Tour Guiado da App
           </Button>
         </Box>
       )}

@@ -105,6 +105,7 @@ export function OperationsView({
   const [rovoOutput, setRovoOutput] = useState<string>('');
   const [rovoSuggestedJql, setRovoSuggestedJql] = useState<string>('');
   const [rovoBusy, setRovoBusy] = useState(false);
+  const [webhookBusyId, setWebhookBusyId] = useState<string | null>(null);
 
   const handleCreateRule = async () => {
     if (!targetProject || !ruleName.trim()) return;
@@ -890,36 +891,84 @@ export function OperationsView({
                 <Box
                   key={integ.id}
                   sx={{
-                    p: 1.25,
+                    p: 1.35,
                     borderRadius: 2,
                     border: `1px solid ${theme.palette.divider}`,
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
+                    flexDirection: 'column',
+                    gap: 1,
                   }}
                 >
-                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                    <CheckCircleRounded fontSize="small" sx={{ color: integ.connected ? '#00C853' : 'text.disabled' }} />
-                    <Box>
-                      <Typography sx={{ fontSize: '0.82rem', fontWeight: 700 }}>{integ.name}</Typography>
-                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                        {(integ.category || 'app').toUpperCase()}
-                      </Typography>
-                    </Box>
+                  <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
+                      <CheckCircleRounded fontSize="small" sx={{ color: integ.connected ? '#00C853' : 'text.disabled' }} />
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography noWrap sx={{ fontSize: '0.82rem', fontWeight: 700 }}>{integ.name}</Typography>
+                        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                          {(integ.category || integ.provider || 'app').toUpperCase()}
+                        </Typography>
+                      </Box>
+                    </Stack>
+
+                    <Switch
+                      size="small"
+                      checked={integ.connected}
+                      onChange={async () => {
+                        if (!targetProject) return;
+                        const currentList = targetProject.integrations || [];
+                        const nextList = currentList.map((i) =>
+                          i.id === integ.id ? { ...i, connected: !i.connected } : i
+                        );
+                        await onUpdateProject(targetProject.id, { integrations: nextList });
+                      }}
+                    />
                   </Stack>
 
-                  <Switch
-                    size="small"
-                    checked={integ.connected}
-                    onChange={async () => {
-                      if (!targetProject) return;
-                      const currentList = targetProject.integrations || [];
-                      const nextList = currentList.map((i) =>
-                        i.id === integ.id ? { ...i, connected: !i.connected } : i
-                      );
-                      await onUpdateProject(targetProject.id, { integrations: nextList });
-                    }}
-                  />
+                  {targetProject && (
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.85} sx={{ alignItems: 'stretch' }}>
+                      <TextField
+                        size="small"
+                        fullWidth
+                        placeholder="https://hooks.slack.com/... ou endpoint webhook"
+                        defaultValue={integ.targetUrl || ''}
+                        onBlur={async (e) => {
+                          const nextUrl = e.target.value.trim();
+                          if (nextUrl === (integ.targetUrl || '')) return;
+                          const currentList = targetProject.integrations || [];
+                          const nextList = currentList.map((i) =>
+                            i.id === integ.id ? { ...i, targetUrl: nextUrl } : i
+                          );
+                          await onUpdateProject(targetProject.id, { integrations: nextList });
+                          notify('URL de integração guardado', 'success');
+                        }}
+                        sx={{ '& .MuiOutlinedInput-root': { fontSize: '0.75rem', fontFamily: '"JetBrains Mono", monospace' } }}
+                      />
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={!integ.targetUrl || webhookBusyId === integ.id}
+                        onClick={async () => {
+                          if (!integ.targetUrl) return;
+                          setWebhookBusyId(integ.id);
+                          try {
+                            const res = await api.testIntegrationWebhook(targetProject.id, {
+                              integrationId: integ.id,
+                              provider: integ.provider,
+                              targetUrl: integ.targetUrl,
+                            });
+                            notify(res.message || 'Webhook testado com sucesso.', res.ok ? 'success' : 'error');
+                          } catch (err: any) {
+                            notify(err?.message || 'Falha ao testar webhook.', 'error');
+                          } finally {
+                            setWebhookBusyId(null);
+                          }
+                        }}
+                        sx={{ flexShrink: 0, whiteSpace: 'nowrap', fontSize: '0.72rem' }}
+                      >
+                        {webhookBusyId === integ.id ? 'A enviar...' : 'Testar Webhook'}
+                      </Button>
+                    </Stack>
+                  )}
                 </Box>
               ))}
             </Stack>

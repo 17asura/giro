@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  Avatar,
   Box,
+  Button,
   Chip,
   Collapse,
   IconButton,
@@ -11,10 +11,12 @@ import {
   Stack,
   Tab,
   Tabs,
+  TextField,
   Tooltip,
   Typography,
   useMediaQuery,
 } from '@mui/material';
+import Avatar from '@mui/material/Avatar';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   AddRounded,
@@ -55,8 +57,9 @@ interface BoardViewProps {
   swimlaneBy: SwimlaneMode;
   onSelectIssue: (id: string) => void;
   onFocusIssue: (id: string) => void;
-  onMoveIssueStatus: (issueId: string, newStatus: IssueStatus) => void;
+  onMoveIssueStatus: (issueId: string, newStatus: IssueStatus, newOrder?: number) => void;
   onOpenCreateWithStatus: (status: IssueStatus) => void;
+  onQuickCreateIssue?: (title: string, status: IssueStatus) => Promise<void>;
 }
 
 export function BoardView({
@@ -76,15 +79,20 @@ export function BoardView({
   onFocusIssue,
   onMoveIssueStatus,
   onOpenCreateWithStatus,
+  onQuickCreateIssue,
 }: BoardViewProps) {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<IssueStatus | null>(null);
+  const [dragOverCardId, setDragOverCardId] = useState<string | null>(null);
   const [mobileStatusTab, setMobileStatusTab] = useState<IssueStatus>('todo');
   const [quickMoveMenu, setQuickMoveMenu] = useState<{ el: HTMLElement; issue: Issue } | null>(null);
   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({});
+  const [quickAddStatus, setQuickAddStatus] = useState<IssueStatus | null>(null);
+  const [quickAddTitle, setQuickAddTitle] = useState('');
+  const [quickAddBusy, setQuickAddBusy] = useState(false);
 
   const columns = ISSUE_STATUSES.filter((s) =>
     showTriageColumn ? true : s.value !== 'triage'
@@ -181,19 +189,66 @@ export function BoardView({
   const handleDragEnd = () => {
     setDraggedId(null);
     setDragOverStatus(null);
+    setDragOverCardId(null);
   };
 
-  const handleDrop = (e: React.DragEvent, targetStatus: IssueStatus) => {
+  const computeInsertedOrder = (targetList: Issue[], beforeIssueId?: string) => {
+    const sorted = [...targetList].sort((a, b) => a.order - b.order);
+    if (!beforeIssueId) {
+      return sorted.length > 0 ? sorted[sorted.length - 1].order + 100 : 100;
+    }
+    const idx = sorted.findIndex((i) => i.id === beforeIssueId);
+    if (idx === -1) {
+      return sorted.length > 0 ? sorted[sorted.length - 1].order + 100 : 100;
+    }
+    const targetOrder = sorted[idx].order;
+    const prevOrder = idx > 0 ? sorted[idx - 1].order : targetOrder - 100;
+    return Number(((prevOrder + targetOrder) / 2).toFixed(4));
+  };
+
+  const handleDrop = (
+    e: React.DragEvent,
+    targetStatus: IssueStatus,
+    colIssues: Issue[],
+    beforeIssueId?: string
+  ) => {
     e.preventDefault();
+    e.stopPropagation();
     const issueId = e.dataTransfer.getData('text/plain') || draggedId;
-    if (issueId) {
-      onMoveIssueStatus(issueId, targetStatus);
+    if (issueId && (!beforeIssueId || beforeIssueId !== issueId)) {
+      const filtered = colIssues.filter((i) => i.id !== issueId);
+      const nextOrder = computeInsertedOrder(filtered, beforeIssueId);
+      onMoveIssueStatus(issueId, targetStatus, nextOrder);
     }
     setDraggedId(null);
     setDragOverStatus(null);
+    setDragOverCardId(null);
   };
 
-  const renderIssueCard = (issue: Issue) => {
+  const isTargetAllowedForDragged = (targetStatus: IssueStatus) => {
+    if (!draggedId) return true;
+    const draggedIssue = allIssues.find((i) => i.id === draggedId);
+    if (!draggedIssue || draggedIssue.status === targetStatus) return true;
+    const proj = projects.find((p) => p.id === draggedIssue.projectId);
+    const wf = proj?.workflowConfig;
+    if (!wf?.strictTransitions) return true;
+    const allowed = wf.allowedTransitions?.[draggedIssue.status];
+    return !Array.isArray(allowed) || allowed.includes(targetStatus);
+  };
+
+  const submitQuickCreate = async (status: IssueStatus) => {
+    if (!onQuickCreateIssue || !quickAddTitle.trim() || quickAddBusy) return;
+    setQuickAddBusy(true);
+    try {
+      await onQuickCreateIssue(quickAddTitle.trim(), status);
+      setQuickAddTitle('');
+      setQuickAddStatus(null);
+    } finally {
+      setQuickAddBusy(false);
+    }
+  };
+
+  const renderIssueCard = (issue: Issue, colIssues: Issue[]) => {
     const project = projects.find((p) => p.id === issue.projectId);
     const assignee = users.find((u) => u.id === issue.assigneeId);
     const issueLabels = labels.filter((l) => issue.labelIds.includes(l.id));
@@ -202,6 +257,7 @@ export function BoardView({
     const isSelected = activeIssueId === issue.id;
     const isFocused = focusedIssueId === issue.id;
     const isDragging = draggedId === issue.id;
+    const isDropTarget = dragOverCardId === issue.id && draggedId !== issue.id;
     const doneSubtasks = issue.subtasks.filter((st) => st.completed).length;
 
     return (
@@ -211,13 +267,20 @@ export function BoardView({
         draggable={!isMobile}
         onDragStart={(e) => handleDragStart(e, issue.id)}
         onDragEnd={handleDragEnd}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (dragOverStatus !== issue.status) setDragOverStatus(issue.status);
+          if (dragOverCardId !== issue.id) setDragOverCardId(issue.id);
+        }}
+        onDrop={(e) => handleDrop(e, issue.status, colIssues, issue.id)}
         onClick={() => {
           onFocusIssue(issue.id);
           onSelectIssue(issue.id);
         }}
         className="giro-interactive giro-interactive-lift"
         sx={{
-          p: isMobile ? 1.65 : density === 'compact' ? 1.15 : 1.5,
+          p: isMobile ? 1.65 : density === 'compact' ? 1.15 : 1.4,
           borderRadius: 2.5,
           cursor: 'pointer',
           opacity: isDragging ? 0.45 : 1,
@@ -228,6 +291,11 @@ export function BoardView({
               ? theme.palette.primary.main
               : theme.palette.divider
           }`,
+          ...(isDropTarget
+            ? {
+                borderTop: `2.5px solid ${theme.palette.primary.main}`,
+              }
+            : {}),
           boxShadow:
             isSelected || isFocused
               ? `0 0 0 1px ${theme.palette.primary.main}, 0 10px 24px -6px ${alpha(
@@ -330,23 +398,23 @@ export function BoardView({
           </Stack>
         </Stack>
 
-        {/* Epic Badge */}
+        {/* Subtle Epic Eyebrow */}
         {epicParent && (
-          <Box sx={{ mb: 0.7 }}>
-            <Chip
-              label={epicParent.title}
-              size="small"
-              sx={{
-                height: 18,
-                maxWidth: '100%',
-                fontSize: '0.62rem',
-                fontWeight: 700,
-                bgcolor: alpha(theme.palette.primary.main, 0.12),
-                color: 'primary.main',
-                border: `1px solid ${alpha(theme.palette.primary.main, 0.25)}`,
-              }}
-            />
-          </Box>
+          <Typography
+            variant="caption"
+            noWrap
+            sx={{
+              display: 'block',
+              mb: 0.35,
+              fontSize: '0.67rem',
+              fontWeight: 700,
+              color: 'primary.main',
+              opacity: 0.9,
+              letterSpacing: '-0.005em',
+            }}
+          >
+            {epicParent.title}
+          </Typography>
         )}
 
         {/* Issue Title */}
@@ -354,9 +422,9 @@ export function BoardView({
           variant="body2"
           sx={{
             fontWeight: 600,
-            fontSize: isMobile ? '0.9rem' : density === 'compact' ? '0.8rem' : '0.85rem',
+            fontSize: isMobile ? '0.9rem' : density === 'compact' ? '0.8rem' : '0.84rem',
             lineHeight: 1.4,
-            mb: 1.15,
+            mb: 1,
             color: issue.status === 'canceled' ? 'text.secondary' : 'text.primary',
             textDecoration: issue.status === 'canceled' ? 'line-through' : 'none',
             display: '-webkit-box',
@@ -368,34 +436,39 @@ export function BoardView({
           {issue.title}
         </Typography>
 
-        {/* Labels & Release */}
+        {/* Quiet Labels & Release */}
         {(issueLabels.length > 0 || release) && (
-          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, mb: 1.15 }}>
+          <Stack direction="row" sx={{ flexWrap: 'wrap', alignItems: 'center', gap: 0.55, mb: 1.05 }}>
             {release && (
-              <Chip
-                label={release.name}
-                size="small"
+              <Typography
+                variant="caption"
+                className="font-mono"
                 sx={{
-                  height: 18,
-                  fontSize: '0.62rem',
-                  fontWeight: 700,
-                  bgcolor: alpha('#00C853', 0.14),
-                  color: '#00C853',
+                  fontSize: '0.64rem',
+                  fontWeight: 600,
+                  color: 'text.secondary',
+                  px: 0.65,
+                  py: 0.12,
+                  borderRadius: 1,
+                  bgcolor: alpha(theme.palette.text.primary, isDark ? 0.06 : 0.05),
                 }}
-              />
+              >
+                {release.name}
+              </Typography>
             )}
-            {issueLabels.slice(0, 3).map((l) => (
+            {issueLabels.slice(0, 2).map((l) => (
               <Chip
                 key={l.id}
                 label={l.name}
                 size="small"
                 sx={{
                   height: 18,
-                  fontSize: '0.63rem',
+                  fontSize: '0.62rem',
                   fontWeight: 600,
-                  bgcolor: alpha(l.color, 0.12),
-                  color: l.color,
-                  border: `1px solid ${alpha(l.color, 0.28)}`,
+                  bgcolor: alpha(theme.palette.text.primary, isDark ? 0.05 : 0.045),
+                  color: 'text.secondary',
+                  border: `1px solid ${theme.palette.divider}`,
+                  '& .MuiChip-label': { px: 0.75 },
                 }}
               />
             ))}
@@ -497,6 +570,7 @@ export function BoardView({
 
         const totalPoints = colIssues.reduce((acc, i) => acc + (i.estimate || 0), 0);
         const isDragOver = dragOverStatus === col.value;
+        const dropAllowed = isTargetAllowedForDragged(col.value);
 
         const wipLimit =
           activeProject?.wipLimits?.[col.value] ||
@@ -510,27 +584,36 @@ export function BoardView({
             onDragOver={(e) => {
               e.preventDefault();
               if (dragOverStatus !== col.value) setDragOverStatus(col.value);
+              if (dragOverCardId) setDragOverCardId(null);
             }}
-            onDragLeave={() => setDragOverStatus(null)}
-            onDrop={(e) => handleDrop(e, col.value)}
+            onDragLeave={() => {
+              setDragOverStatus(null);
+              setDragOverCardId(null);
+            }}
+            onDrop={(e) => handleDrop(e, col.value, colIssues)}
             sx={{
-              width: isMobile ? '100%' : density === 'compact' ? 284 : 314,
-              flexShrink: 0,
+              flex: isMobile ? '1 1 100%' : '1 1 228px',
+              minWidth: isMobile ? '100%' : 228,
+              maxWidth: isMobile ? '100%' : 340,
               display: 'flex',
               flexDirection: 'column',
               borderRadius: 3,
               overflow: 'hidden',
-              bgcolor: isDragOver
-                ? alpha(theme.palette.primary.main, 0.09)
-                : alpha(theme.palette.background.paper, isDark ? 0.72 : 0.9),
+              opacity: draggedId && !dropAllowed ? 0.45 : 1,
+              bgcolor:
+                isDragOver && dropAllowed
+                  ? alpha(theme.palette.primary.main, 0.09)
+                  : alpha(theme.palette.background.paper, isDark ? 0.72 : 0.9),
               border: `1px solid ${
                 isOverWip
+                  ? alpha('#FF3B5C', 0.65)
+                  : isDragOver && !dropAllowed
                   ? alpha('#FF3B5C', 0.65)
                   : isDragOver
                   ? theme.palette.primary.main
                   : theme.palette.divider
               }`,
-              transition: 'border-color 150ms ease, background-color 150ms ease',
+              transition: 'border-color 150ms ease, background-color 150ms ease, opacity 150ms ease',
               maxHeight: '100%',
             }}
           >
@@ -669,7 +752,86 @@ export function BoardView({
                   </Typography>
                 </Box>
               ) : (
-                colIssues.map((issue) => renderIssueCard(issue))
+                colIssues.map((issue) => renderIssueCard(issue, colIssues))
+              )}
+
+              {/* Inline Quick-Create inside column */}
+              {onQuickCreateIssue && (
+                quickAddStatus === col.value ? (
+                  <Box
+                    sx={{
+                      p: 1,
+                      borderRadius: 2,
+                      bgcolor: isDark ? '#0B101A' : '#FFFFFF',
+                      border: `1px solid ${theme.palette.primary.main}`,
+                    }}
+                  >
+                    <TextField
+                      autoFocus
+                      fullWidth
+                      size="small"
+                      disabled={quickAddBusy}
+                      placeholder={`Novo item em ${col.label}...`}
+                      value={quickAddTitle}
+                      onChange={(e) => setQuickAddTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          submitQuickCreate(col.value);
+                        } else if (e.key === 'Escape') {
+                          setQuickAddStatus(null);
+                          setQuickAddTitle('');
+                        }
+                      }}
+                      sx={{ mb: 0.75, '& .MuiOutlinedInput-root': { fontSize: '0.8rem' } }}
+                    />
+                    <Stack direction="row" spacing={0.75} sx={{ justifyContent: 'flex-end' }}>
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          setQuickAddStatus(null);
+                          setQuickAddTitle('');
+                        }}
+                        sx={{ fontSize: '0.7rem', py: 0.2 }}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        disabled={!quickAddTitle.trim() || quickAddBusy}
+                        onClick={() => submitQuickCreate(col.value)}
+                        sx={{ fontSize: '0.7rem', py: 0.2 }}
+                      >
+                        Criar
+                      </Button>
+                    </Stack>
+                  </Box>
+                ) : (
+                  <Button
+                    size="small"
+                    startIcon={<AddRounded sx={{ fontSize: 15 }} />}
+                    onClick={() => {
+                      setQuickAddStatus(col.value);
+                      setQuickAddTitle('');
+                    }}
+                    sx={{
+                      justifyContent: 'flex-start',
+                      color: 'text.secondary',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      py: 0.65,
+                      px: 1,
+                      borderRadius: 2,
+                      '&:hover': {
+                        color: 'primary.main',
+                        bgcolor: alpha(theme.palette.primary.main, 0.06),
+                      },
+                    }}
+                  >
+                    Criar rápido
+                  </Button>
+                )
               )}
             </Box>
           </Box>

@@ -21,6 +21,7 @@ import {
   CheckCircleRounded,
   DarkModeRounded,
   EmailRounded,
+  HelpOutlineRounded,
   HistoryRounded,
   LightModeRounded,
   LockRounded,
@@ -116,6 +117,7 @@ export function AuthScreen({
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [demoFlash, setDemoFlash] = useState(false);
 
   const isRegister = tab === 'register';
@@ -267,12 +269,13 @@ export function AuthScreen({
           <Chip
             size="small"
             icon={<SecurityRounded sx={{ fontSize: '14px !important' }} />}
-            label="Scrypt + HttpOnly"
+            label="Acesso Seguro"
             variant="outlined"
             sx={{
               display: { xs: 'none', sm: 'inline-flex' },
               height: 28,
               fontSize: '0.72rem',
+              fontWeight: 600,
               borderColor: alpha('#007CFF', 0.28),
               color: 'primary.main',
             }}
@@ -573,9 +576,12 @@ export function AuthScreen({
           <Box
             className={loading ? 'giro-auth-beam' : undefined}
             sx={{
-              height: 4,
+              height: 3.5,
               width: '100%',
+              borderTopLeftRadius: 'inherit',
+              borderTopRightRadius: 'inherit',
               background: gradient,
+              boxShadow: `inset 0 1px 0 ${alpha('#FFFFFF', 0.25)}`,
             }}
           />
 
@@ -678,7 +684,19 @@ export function AuthScreen({
               )}
 
               {/* Auth Form */}
-              <Box component="form" onSubmit={handleSubmit}>
+              <Box
+                component="form"
+                onSubmit={handleSubmit}
+                sx={{
+                  '& .MuiInputLabel-root': {
+                    fontWeight: 600,
+                  },
+                  '& input::placeholder': {
+                    opacity: 0.45,
+                    fontWeight: 400,
+                  },
+                }}
+              >
                 <Stack spacing={1.75}>
                   {/* Smooth Height-Morphing Register Extra Fields */}
                   <Box
@@ -790,6 +808,45 @@ export function AuthScreen({
                         },
                       }}
                     />
+
+                    {/* Forgot Password honest inline guidance (Login only) */}
+                    {!isRegister && (
+                      <Box sx={{ mt: 0.75 }}>
+                        <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
+                          <Box
+                            component="button"
+                            type="button"
+                            onClick={() => setShowForgotHelp((v) => !v)}
+                            sx={{
+                              border: 'none',
+                              background: 'transparent',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 0.5,
+                              p: 0.25,
+                              fontFamily: 'inherit',
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                              color: 'text.secondary',
+                              '&:hover': { color: 'primary.main' },
+                            }}
+                          >
+                            <HelpOutlineRounded sx={{ fontSize: 13 }} />
+                            <span>Esqueci a palavra-passe</span>
+                          </Box>
+                        </Stack>
+                        {showForgotHelp && (
+                          <Alert
+                            severity="info"
+                            variant="outlined"
+                            sx={{ mt: 0.85, py: 0.5, fontSize: '0.74rem', borderRadius: 2 }}
+                          >
+                            Em instâncias Giro self-hosted, contacta o Administrador do teu espaço para repor o acesso ou altera a tua palavra-passe após entrar em <strong>Definições → Conta &amp; Segurança</strong>.
+                          </Alert>
+                        )}
+                      </Box>
+                    )}
 
                     {/* 4-Segment Password Strength Meter */}
                     {isRegister && password.length > 0 && (

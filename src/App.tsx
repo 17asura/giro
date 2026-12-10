@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -27,17 +27,19 @@ import {
   ViewKanbanRounded,
   ViewListRounded,
 } from '@mui/icons-material';
-import { api } from './api';
+import { api, getEventsStreamUrl } from './api';
 import type {
   BootstrapPayload,
   FilterState,
   GroupByMode,
   Issue,
   IssueStatus,
+  NotificationItem,
   Project,
   ProjectGroup,
   ProjectManagementStyle,
   ProjectTemplate,
+  SavedView,
   ScopeSelection,
   Sprint,
   SwimlaneMode,
@@ -51,22 +53,27 @@ import { GiroGradientDefs } from './components/Icons';
 import { AuthScreen } from './components/AuthScreen';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
-import { BoardView } from './components/BoardView';
-import { ListView } from './components/ListView';
-import { TriageView } from './components/TriageView';
-import { SprintsView } from './components/SprintsView';
-import { RoadmapView } from './components/RoadmapView';
-import { CalendarView } from './components/CalendarView';
-import { ReportsView } from './components/ReportsView';
-import { OperationsView } from './components/OperationsView';
-import { HistoryView } from './components/HistoryView';
-import { IssueDrawer } from './components/IssueDrawer';
-import { CreateIssueModal } from './components/CreateIssueModal';
-import { CommandPalette } from './components/CommandPalette';
-import { GroupModal, ProjectModal, SettingsModal, ShortcutsModal } from './components/Modals';
 import { EmptyWorkspaceState, OnboardingTour } from './components/OnboardingTour';
-import { InvitationsInboxModal, TeamModal } from './components/TeamModal';
 import { evaluateJql } from './utils/jql';
+
+const BoardView = lazy(() => import('./components/BoardView').then((m) => ({ default: m.BoardView })));
+const ListView = lazy(() => import('./components/ListView').then((m) => ({ default: m.ListView })));
+const TriageView = lazy(() => import('./components/TriageView').then((m) => ({ default: m.TriageView })));
+const SprintsView = lazy(() => import('./components/SprintsView').then((m) => ({ default: m.SprintsView })));
+const RoadmapView = lazy(() => import('./components/RoadmapView').then((m) => ({ default: m.RoadmapView })));
+const CalendarView = lazy(() => import('./components/CalendarView').then((m) => ({ default: m.CalendarView })));
+const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
+const OperationsView = lazy(() => import('./components/OperationsView').then((m) => ({ default: m.OperationsView })));
+const HistoryView = lazy(() => import('./components/HistoryView').then((m) => ({ default: m.HistoryView })));
+const IssueDrawer = lazy(() => import('./components/IssueDrawer').then((m) => ({ default: m.IssueDrawer })));
+const CreateIssueModal = lazy(() => import('./components/CreateIssueModal').then((m) => ({ default: m.CreateIssueModal })));
+const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
+const GroupModal = lazy(() => import('./components/Modals').then((m) => ({ default: m.GroupModal })));
+const ProjectModal = lazy(() => import('./components/Modals').then((m) => ({ default: m.ProjectModal })));
+const SettingsModal = lazy(() => import('./components/Modals').then((m) => ({ default: m.SettingsModal })));
+const ShortcutsModal = lazy(() => import('./components/Modals').then((m) => ({ default: m.ShortcutsModal })));
+const InvitationsInboxModal = lazy(() => import('./components/TeamModal').then((m) => ({ default: m.InvitationsInboxModal })));
+const TeamModal = lazy(() => import('./components/TeamModal').then((m) => ({ default: m.TeamModal })));
 
 const DEFAULT_PREFERENCES: UserPreferences = {
   themePalette: 'azure',
@@ -78,8 +85,6 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   confirmDelete: true,
   defaultSwimlane: 'none',
   estimationUnit: 'points',
-  dataResidency: 'eu_frankfurt',
-  ssoEnforced: false,
 };
 
 const DEFAULT_FILTERS: FilterState = {
@@ -129,6 +134,8 @@ export function App() {
     auditLogs: [],
     pendingInvitations: [],
     sentInvitations: [],
+    notifications: [],
+    savedViews: [],
   });
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' | 'info' } | null>(null);
 
@@ -211,20 +218,52 @@ export function App() {
       .finally(() => setAuthChecking(false));
   }, [loadWorkspace]);
 
-  // Collaborative background sync
+  // Real-time Server-Sent Events (SSE) + focus fallback sync
   useEffect(() => {
     if (!currentUser) return;
+    let syncTimer: number | null = null;
     const sync = () => {
       api
         .bootstrap()
         .then((payload) => setData(payload))
         .catch(() => {});
     };
-    const timer = setInterval(sync, 10000);
+    const scheduleSync = () => {
+      if (syncTimer) window.clearTimeout(syncTimer);
+      syncTimer = window.setTimeout(sync, 250);
+    };
+
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(getEventsStreamUrl(), { withCredentials: true });
+      es.addEventListener('sync', () => {
+        scheduleSync();
+      });
+      es.addEventListener('notification', (ev) => {
+        try {
+          const notif = JSON.parse((ev as MessageEvent).data) as NotificationItem;
+          setData((curr) => ({
+            ...curr,
+            notifications: [
+              notif,
+              ...(curr.notifications || []).filter((n) => n.id !== notif.id),
+            ].slice(0, 60),
+          }));
+        } catch {
+          // ignore malformed event
+        }
+      });
+    } catch {
+      // EventSource unsupported edge case
+    }
+
+    const fallbackTimer = window.setInterval(sync, 60_000);
     window.addEventListener('focus', sync);
     return () => {
-      clearInterval(timer);
+      if (syncTimer) window.clearTimeout(syncTimer);
+      window.clearInterval(fallbackTimer);
       window.removeEventListener('focus', sync);
+      es?.close();
     };
   }, [currentUser]);
 
@@ -707,6 +746,122 @@ export function App() {
     [notify]
   );
 
+  const handleAddAttachment = useCallback(
+    async (
+      issueId: string,
+      payload: { name: string; url?: string; dataBase64?: string; mimeType?: string }
+    ) => {
+      try {
+        const res = await api.addAttachment(issueId, payload);
+        setData((curr) => ({
+          ...curr,
+          issues: curr.issues.map((i) => (i.id === issueId ? res.issue : i)),
+          activities: [...curr.activities, res.activity],
+          auditLogs: res.auditLog ? [res.auditLog, ...curr.auditLogs] : curr.auditLogs,
+        }));
+        notify(`Anexo "${res.attachment.name}" adicionado`, 'success');
+      } catch (err: any) {
+        notify(err?.message || 'Erro ao adicionar anexo.', 'error');
+      }
+    },
+    [notify]
+  );
+
+  const handleRemoveAttachment = useCallback(
+    async (issueId: string, attId: string) => {
+      try {
+        const res = await api.removeAttachment(issueId, attId);
+        setData((curr) => ({
+          ...curr,
+          issues: curr.issues.map((i) => (i.id === issueId ? res.issue : i)),
+          activities: [...curr.activities, res.activity],
+          auditLogs: res.auditLog ? [res.auditLog, ...curr.auditLogs] : curr.auditLogs,
+        }));
+        notify('Anexo removido');
+      } catch (err: any) {
+        notify(err?.message || 'Erro ao remover anexo.', 'error');
+      }
+    },
+    [notify]
+  );
+
+  const handleMarkNotificationsRead = useCallback(
+    async (opts: { all?: boolean; ids?: string[] }) => {
+      try {
+        const res = await api.markNotificationsRead(opts);
+        setData((curr) => ({ ...curr, notifications: res.notifications }));
+      } catch {
+        // ignore silent failure
+      }
+    },
+    []
+  );
+
+  const handleSelectNotification = useCallback(
+    (n: NotificationItem) => {
+      if (n.kind === 'invite') {
+        setInvitesOpen(true);
+        return;
+      }
+      if (n.issueId) {
+        setActiveIssueId(n.issueId);
+      } else if (n.projectId) {
+        setScope({ type: 'project', projectId: n.projectId, id: n.projectId });
+      }
+    },
+    []
+  );
+
+  const handleSaveJqlView = useCallback(
+    async (name: string, jql: string, viewMode: ViewMode) => {
+      try {
+        const res = await api.createSavedView({
+          projectId: scope.type === 'project' ? scope.projectId || null : null,
+          name,
+          jql,
+          viewMode,
+        });
+        setData((curr) => ({
+          ...curr,
+          savedViews: [...(curr.savedViews || []), res.savedView],
+        }));
+        notify(`Vista "${res.savedView.name}" guardada na barra lateral`, 'success');
+      } catch (err: any) {
+        notify(err?.message || 'Erro ao guardar vista.', 'error');
+      }
+    },
+    [scope, notify]
+  );
+
+  const handleDeleteSavedView = useCallback(
+    async (id: string) => {
+      try {
+        await api.deleteSavedView(id);
+        setData((curr) => ({
+          ...curr,
+          savedViews: (curr.savedViews || []).filter((sv) => sv.id !== id),
+        }));
+        notify('Vista guardada removida');
+      } catch (err: any) {
+        notify(err?.message || 'Erro ao remover vista.', 'error');
+      }
+    },
+    [notify]
+  );
+
+  const handleSelectSavedView = useCallback((sv: SavedView) => {
+    if (sv.projectId) {
+      setScope({ type: 'project', projectId: sv.projectId, id: sv.projectId });
+    }
+    setView(sv.viewMode || 'board');
+    setActivePreset(null);
+    setFilters((f) => ({
+      ...f,
+      jqlMode: true,
+      jqlQuery: sv.jql,
+    }));
+  }, []);
+
   const handleCreateSprint = useCallback(
     async (payload: {
       projectId: string;
@@ -1082,6 +1237,9 @@ export function App() {
               onOpenShortcuts={() => setShortcutsOpen(true)}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenTour={() => setTourOpen(true)}
+              savedViews={data.savedViews || []}
+              onSelectSavedView={handleSelectSavedView}
+              onDeleteSavedView={handleDeleteSavedView}
               onOpenInvites={() => setInvitesOpen(true)}
               onOpenTeamModal={(p) => setTeamProject(p)}
               onOpenGroupModal={(g, defaultParentId) =>
@@ -1138,6 +1296,10 @@ export function App() {
                 }}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
                 canCreateIssue={canCreateIssue}
+                notifications={data.notifications || []}
+                onMarkNotificationsRead={handleMarkNotificationsRead}
+                onSelectNotification={handleSelectNotification}
+                onSaveJqlView={handleSaveJqlView}
               />
 
               <Box sx={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -1160,148 +1322,164 @@ export function App() {
                     className="giro-view-enter"
                     sx={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}
                   >
-                    {view === 'board' && (
-                      <BoardView
-                        issues={filteredIssues}
-                        allIssues={enrichedIssues}
-                        projects={enrichedProjects}
-                        users={data.users}
-                        labels={data.labels}
-                        releases={scopedReleases}
-                        activeProject={selectedProject}
-                        activeIssueId={activeIssueId}
-                        focusedIssueId={focusedIssueId}
-                        showTriageColumn={preferences.showTriageOnBoard}
-                        density={preferences.density}
-                        swimlaneBy={swimlaneBy}
-                        onSelectIssue={(id) => setActiveIssueId(id)}
-                        onFocusIssue={(id) => setFocusedIssueId(id)}
-                        onMoveIssueStatus={(id, status) => handleUpdateIssue(id, { status })}
-                        onOpenCreateWithStatus={(status) => {
-                          setCreateDefaultStatus(status);
-                          setCreateOpen(true);
-                        }}
-                      />
-                    )}
+                    <Suspense
+                      fallback={
+                        <Box sx={{ flex: 1, display: 'grid', placeItems: 'center', py: 6 }}>
+                          <CircularProgress size={26} />
+                        </Box>
+                      }
+                    >
+                      {view === 'board' && (
+                        <BoardView
+                          issues={filteredIssues}
+                          allIssues={enrichedIssues}
+                          projects={enrichedProjects}
+                          users={data.users}
+                          labels={data.labels}
+                          releases={scopedReleases}
+                          activeProject={selectedProject}
+                          activeIssueId={activeIssueId}
+                          focusedIssueId={focusedIssueId}
+                          showTriageColumn={preferences.showTriageOnBoard}
+                          density={preferences.density}
+                          swimlaneBy={swimlaneBy}
+                          onSelectIssue={(id) => setActiveIssueId(id)}
+                          onFocusIssue={(id) => setFocusedIssueId(id)}
+                          onMoveIssueStatus={(id, status, order) =>
+                            handleUpdateIssue(id, order !== undefined ? { status, order } : { status })
+                          }
+                          onOpenCreateWithStatus={(status) => {
+                            setCreateDefaultStatus(status);
+                            setCreateOpen(true);
+                          }}
+                          onQuickCreateIssue={
+                            canCreateIssue
+                              ? (title, status) => handleCreateIssue({ title, status })
+                              : undefined
+                          }
+                        />
+                      )}
 
-                    {view === 'list' && (
-                      <ListView
-                        issues={filteredIssues}
-                        projects={enrichedProjects}
-                        users={data.users}
-                        labels={data.labels}
-                        sprints={data.sprints}
-                        groupBy={groupBy}
-                        activeIssueId={activeIssueId}
-                        focusedIssueId={focusedIssueId}
-                        selectedIds={selectedIds}
-                        density={preferences.density}
-                        onSelectIssue={(id) => setActiveIssueId(id)}
-                        onFocusIssue={(id) => setFocusedIssueId(id)}
-                        onToggleSelectId={(id) =>
-                          setSelectedIds((curr) =>
-                            curr.includes(id) ? curr.filter((x) => x !== id) : [...curr, id]
-                          )
-                        }
-                        onClearSelection={() => setSelectedIds([])}
-                        onUpdateIssue={handleUpdateIssue}
-                        onBulkUpdate={handleBulkUpdate}
-                        onBulkDelete={handleBulkDelete}
-                        onOpenCreate={() => setCreateOpen(true)}
-                      />
-                    )}
+                      {view === 'list' && (
+                        <ListView
+                          issues={filteredIssues}
+                          projects={enrichedProjects}
+                          users={data.users}
+                          labels={data.labels}
+                          sprints={data.sprints}
+                          groupBy={groupBy}
+                          activeIssueId={activeIssueId}
+                          focusedIssueId={focusedIssueId}
+                          selectedIds={selectedIds}
+                          density={preferences.density}
+                          onSelectIssue={(id) => setActiveIssueId(id)}
+                          onFocusIssue={(id) => setFocusedIssueId(id)}
+                          onToggleSelectId={(id) =>
+                            setSelectedIds((curr) =>
+                              curr.includes(id) ? curr.filter((x) => x !== id) : [...curr, id]
+                            )
+                          }
+                          onClearSelection={() => setSelectedIds([])}
+                          onUpdateIssue={handleUpdateIssue}
+                          onBulkUpdate={handleBulkUpdate}
+                          onBulkDelete={handleBulkDelete}
+                          onOpenCreate={() => setCreateOpen(true)}
+                        />
+                      )}
 
-                    {view === 'roadmap' && (
-                      <RoadmapView
-                        issues={filteredIssues}
-                        projects={enrichedProjects}
-                        users={data.users}
-                        sprints={scopedSprints}
-                        releases={scopedReleases}
-                        onSelectIssue={(id) => setActiveIssueId(id)}
-                        onUpdateIssue={handleUpdateIssue}
-                        onOpenCreate={() => setCreateOpen(true)}
-                      />
-                    )}
+                      {view === 'roadmap' && (
+                        <RoadmapView
+                          issues={filteredIssues}
+                          projects={enrichedProjects}
+                          users={data.users}
+                          sprints={scopedSprints}
+                          releases={scopedReleases}
+                          onSelectIssue={(id) => setActiveIssueId(id)}
+                          onUpdateIssue={handleUpdateIssue}
+                          onOpenCreate={() => setCreateOpen(true)}
+                        />
+                      )}
 
-                    {view === 'calendar' && (
-                      <CalendarView
-                        issues={filteredIssues}
-                        sprints={scopedSprints}
-                        releases={scopedReleases}
-                        onSelectIssue={(id) => setActiveIssueId(id)}
-                        onOpenCreate={() => setCreateOpen(true)}
-                      />
-                    )}
+                      {view === 'calendar' && (
+                        <CalendarView
+                          issues={filteredIssues}
+                          sprints={scopedSprints}
+                          releases={scopedReleases}
+                          onSelectIssue={(id) => setActiveIssueId(id)}
+                          onOpenCreate={() => setCreateOpen(true)}
+                          onScheduleIssue={(issueId, dueDate) => handleUpdateIssue(issueId, { dueDate })}
+                        />
+                      )}
 
-                    {view === 'triage' && (
-                      <TriageView
-                        triageIssues={triageIssues}
-                        users={data.users}
-                        sprints={data.sprints}
-                        onUpdateIssue={handleUpdateIssue}
-                        onOpenDrawer={(iss) => setActiveIssueId(iss.id)}
-                      />
-                    )}
+                      {view === 'triage' && (
+                        <TriageView
+                          triageIssues={triageIssues}
+                          users={data.users}
+                          sprints={data.sprints}
+                          onUpdateIssue={handleUpdateIssue}
+                          onOpenDrawer={(iss) => setActiveIssueId(iss.id)}
+                        />
+                      )}
 
-                    {view === 'sprints' && (
-                      <SprintsView
-                        projects={scopedProjects}
-                        selectedProjectId={selectedProject?.id || null}
-                        sprints={data.sprints}
-                        issues={projectScopedIssues}
-                        users={data.users}
-                        onSelectIssue={(iss) => setActiveIssueId(iss.id)}
-                        onUpdateIssue={handleUpdateIssue}
-                        onCreateSprint={handleCreateSprint}
-                        onUpdateSprint={handleUpdateSprint}
-                      />
-                    )}
+                      {view === 'sprints' && (
+                        <SprintsView
+                          projects={scopedProjects}
+                          selectedProjectId={selectedProject?.id || null}
+                          sprints={data.sprints}
+                          issues={projectScopedIssues}
+                          users={data.users}
+                          onSelectIssue={(iss) => setActiveIssueId(iss.id)}
+                          onUpdateIssue={handleUpdateIssue}
+                          onCreateSprint={handleCreateSprint}
+                          onUpdateSprint={handleUpdateSprint}
+                        />
+                      )}
 
-                    {view === 'reports' && (
-                      <ReportsView
-                        issues={filteredIssues}
-                        sprints={scopedSprints}
-                        users={data.users}
-                        activeProject={selectedProject}
-                        onSelectIssue={(id) => setActiveIssueId(id)}
-                      />
-                    )}
+                      {view === 'reports' && (
+                        <ReportsView
+                          issues={filteredIssues}
+                          sprints={scopedSprints}
+                          users={data.users}
+                          activeProject={selectedProject}
+                          onSelectIssue={(id) => setActiveIssueId(id)}
+                        />
+                      )}
 
-                    {view === 'operations' && (
-                      <OperationsView
-                        activeProject={selectedProject}
-                        projects={enrichedProjects}
-                        issues={projectScopedIssues}
-                        releases={scopedReleases}
-                        automations={scopedAutomations}
-                        intakeForms={scopedForms}
-                        kbArticles={scopedKbArticles}
-                        onSelectIssue={(id) => setActiveIssueId(id)}
-                        onUpdateProject={handleUpdateProjectPatch}
-                        onApplyJql={(jql) => {
-                          setFilters((f) => ({ ...f, jqlMode: true, jqlQuery: jql }));
-                          setView('list');
-                        }}
-                        onRefreshData={refreshData}
-                        notify={notify}
-                      />
-                    )}
+                      {view === 'operations' && (
+                        <OperationsView
+                          activeProject={selectedProject}
+                          projects={enrichedProjects}
+                          issues={projectScopedIssues}
+                          releases={scopedReleases}
+                          automations={scopedAutomations}
+                          intakeForms={scopedForms}
+                          kbArticles={scopedKbArticles}
+                          onSelectIssue={(id) => setActiveIssueId(id)}
+                          onUpdateProject={handleUpdateProjectPatch}
+                          onApplyJql={(jql) => {
+                            setFilters((f) => ({ ...f, jqlMode: true, jqlQuery: jql }));
+                            setView('list');
+                          }}
+                          onRefreshData={refreshData}
+                          notify={notify}
+                        />
+                      )}
 
-                    {view === 'history' && (
-                      <HistoryView
-                        auditLogs={scopedAuditLogs}
-                        projects={enrichedProjects}
-                        groups={data.groups}
-                        issues={enrichedIssues}
-                        scope={scope}
-                        onSelectIssue={(iss) => setActiveIssueId(iss.id)}
-                        onSelectScope={(s) => {
-                          setScope(s);
-                          setActivePreset(null);
-                        }}
-                      />
-                    )}
+                      {view === 'history' && (
+                        <HistoryView
+                          auditLogs={scopedAuditLogs}
+                          projects={enrichedProjects}
+                          groups={data.groups}
+                          issues={enrichedIssues}
+                          scope={scope}
+                          onSelectIssue={(iss) => setActiveIssueId(iss.id)}
+                          onSelectScope={(s) => {
+                            setScope(s);
+                            setActivePreset(null);
+                          }}
+                        />
+                      )}
+                    </Suspense>
                   </Box>
                 )}
               </Box>
@@ -1471,63 +1649,67 @@ export function App() {
               )}
             </Box>
 
-            <IssueDrawer
-              issue={activeIssue}
-              allIssues={enrichedIssues}
-              projects={enrichedProjects}
-              users={data.users}
-              labels={data.labels}
-              sprints={data.sprints}
-              releases={data.releases || []}
-              onClose={() => setActiveIssueId(null)}
-              onUpdate={handleUpdateIssue}
-              onDelete={handleDeleteIssue}
-              onDuplicate={handleDuplicateIssue}
-              onAddSubtask={handleAddSubtask}
-              onToggleSubtask={handleToggleSubtask}
-              onDeleteSubtask={handleDeleteSubtask}
-              onAddComment={handleAddComment}
-              notify={(msg) => notify(msg, 'info')}
-            />
+            <Suspense fallback={null}>
+              <IssueDrawer
+                issue={activeIssue}
+                allIssues={enrichedIssues}
+                projects={enrichedProjects}
+                users={data.users}
+                labels={data.labels}
+                sprints={data.sprints}
+                releases={data.releases || []}
+                onClose={() => setActiveIssueId(null)}
+                onUpdate={handleUpdateIssue}
+                onDelete={handleDeleteIssue}
+                onDuplicate={handleDuplicateIssue}
+                onAddSubtask={handleAddSubtask}
+                onToggleSubtask={handleToggleSubtask}
+                onDeleteSubtask={handleDeleteSubtask}
+                onAddComment={handleAddComment}
+                onAddAttachment={handleAddAttachment}
+                onRemoveAttachment={handleRemoveAttachment}
+                notify={(msg, tone = 'info') => notify(msg, tone)}
+              />
 
-            <CreateIssueModal
-              open={createOpen}
-              onClose={() => setCreateOpen(false)}
-              projects={editableProjects}
-              defaultProjectId={
-                selectedProject && selectedProject.myRole !== 'viewer'
-                  ? selectedProject.id
-                  : editableProjects[0]?.id
-              }
-              users={data.users}
-              labels={data.labels}
-              sprints={data.sprints}
-              releases={data.releases || []}
-              epics={enrichedIssues.filter((i) => i.type === 'epic')}
-              defaultStatus={createDefaultStatus}
-              onCreate={handleCreateIssue}
-            />
+              <CreateIssueModal
+                open={createOpen}
+                onClose={() => setCreateOpen(false)}
+                projects={editableProjects}
+                defaultProjectId={
+                  selectedProject && selectedProject.myRole !== 'viewer'
+                    ? selectedProject.id
+                    : editableProjects[0]?.id
+                }
+                users={data.users}
+                labels={data.labels}
+                sprints={data.sprints}
+                releases={data.releases || []}
+                epics={enrichedIssues.filter((i) => i.type === 'epic')}
+                defaultStatus={createDefaultStatus}
+                onCreate={handleCreateIssue}
+              />
 
-            <CommandPalette
-              open={paletteOpen}
-              onClose={() => setPaletteOpen(false)}
-              issues={enrichedIssues}
-              groups={data.groups}
-              projects={enrichedProjects}
-              themeMode={preferences.themeMode}
-              onToggleThemeMode={() =>
-                handleUpdatePreferences({
-                  themeMode: preferences.themeMode === 'dark' ? 'light' : 'dark',
-                })
-              }
-              onChangeView={setView}
-              onSelectScope={setScope}
-              onSelectIssue={(iss) => setActiveIssueId(iss.id)}
-              onOpenCreate={() => canCreateIssue && setCreateOpen(true)}
-              onOpenShortcuts={() => setShortcutsOpen(true)}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onOpenTour={() => setTourOpen(true)}
-            />
+              <CommandPalette
+                open={paletteOpen}
+                onClose={() => setPaletteOpen(false)}
+                issues={enrichedIssues}
+                groups={data.groups}
+                projects={enrichedProjects}
+                themeMode={preferences.themeMode}
+                onToggleThemeMode={() =>
+                  handleUpdatePreferences({
+                    themeMode: preferences.themeMode === 'dark' ? 'light' : 'dark',
+                  })
+                }
+                onChangeView={setView}
+                onSelectScope={setScope}
+                onSelectIssue={(iss) => setActiveIssueId(iss.id)}
+                onOpenCreate={() => canCreateIssue && setCreateOpen(true)}
+                onOpenShortcuts={() => setShortcutsOpen(true)}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenTour={() => setTourOpen(true)}
+              />
+            </Suspense>
 
             <OnboardingTour
               open={showTour}
@@ -1553,7 +1735,8 @@ export function App() {
               }}
             />
 
-            <TeamModal
+            <Suspense fallback={null}>
+              <TeamModal
               open={Boolean(teamProject)}
               onClose={() => setTeamProject(null)}
               project={
@@ -1649,6 +1832,7 @@ export function App() {
               onOpenTour={() => setTourOpen(true)}
               onNotify={notify}
             />
+            </Suspense>
           </Box>
         )}
 

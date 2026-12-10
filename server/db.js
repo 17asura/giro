@@ -7,9 +7,11 @@ import { DEFAULT_PREFERENCES, hashPassword, sanitizeUser } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
+export const ATTACHMENTS_DIR = path.join(DATA_DIR, 'attachments');
 const DB_PATH = path.join(DATA_DIR, 'giro.db');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
@@ -19,6 +21,7 @@ export const DEFAULT_WORKFLOW_CONFIG = {
   requireApprovalOnReview: false,
   autoAssignCreatorOnInProgress: false,
   lockDoneIssues: false,
+  strictTransitions: false,
   allowedTransitions: {
     triage: ['todo', 'in_progress', 'canceled'],
     todo: ['triage', 'in_progress', 'canceled'],
@@ -311,9 +314,37 @@ export function initSchema() {
       created_at TEXT NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      actor_id TEXT,
+      project_id TEXT,
+      issue_id TEXT,
+      kind TEXT NOT NULL DEFAULT 'mention',
+      title TEXT NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
+      read_at TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS saved_views (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      project_id TEXT,
+      name TEXT NOT NULL,
+      jql TEXT NOT NULL DEFAULT '',
+      view_mode TEXT NOT NULL DEFAULT 'board',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   `);
 
   // Safe migrations for existing giro.db tables
+  ensureColumn('sessions', 'user_agent', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('sessions', 'last_active_at', "TEXT NOT NULL DEFAULT ''");
+
   ensureColumn('projects', 'template', "TEXT NOT NULL DEFAULT 'scrum'");
   ensureColumn('projects', 'management_style', "TEXT NOT NULL DEFAULT 'team_managed'");
   ensureColumn('projects', 'workflow_json', "TEXT NOT NULL DEFAULT '{}'");
@@ -1319,6 +1350,63 @@ export function mapKbRow(k) {
   };
 }
 
+export function mapNotificationRow(n) {
+  return {
+    id: n.id,
+    userId: n.user_id,
+    actorId: n.actor_id || null,
+    projectId: n.project_id || null,
+    issueId: n.issue_id || null,
+    kind: n.kind || 'mention',
+    title: n.title,
+    body: n.body || '',
+    readAt: n.read_at || null,
+    createdAt: n.created_at,
+  };
+}
+
+export function mapSavedViewRow(v) {
+  return {
+    id: v.id,
+    userId: v.user_id,
+    projectId: v.project_id || null,
+    name: v.name,
+    jql: v.jql || '',
+    viewMode: v.view_mode || 'board',
+    createdAt: v.created_at,
+  };
+}
+
+export function createNotification({
+  userId,
+  actorId = null,
+  projectId = null,
+  issueId = null,
+  kind = 'mention',
+  title,
+  body = '',
+}) {
+  if (!userId || (actorId && userId === actorId)) return null;
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO notifications (id, user_id, actor_id, project_id, issue_id, kind, title, body, read_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+  ).run(id, userId, actorId, projectId, issueId, kind, String(title || '').slice(0, 160), String(body || '').slice(0, 320), createdAt);
+  return mapNotificationRow({
+    id,
+    user_id: userId,
+    actor_id: actorId,
+    project_id: projectId,
+    issue_id: issueId,
+    kind,
+    title: String(title || '').slice(0, 160),
+    body: String(body || '').slice(0, 320),
+    read_at: null,
+    created_at: createdAt,
+  });
+}
+
 export function resolveGroupPath(groupId) {
   if (!groupId) return '';
   const names = [];
@@ -1606,6 +1694,16 @@ export function getBootstrapDataForUser(userId, userEmail) {
 
   const currentUser = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
 
+  const notifications = db
+    .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 60')
+    .all(userId)
+    .map(mapNotificationRow);
+
+  const savedViews = db
+    .prepare('SELECT * FROM saved_views WHERE user_id = ? ORDER BY created_at ASC')
+    .all(userId)
+    .map(mapSavedViewRow);
+
   return {
     groups,
     projects,
@@ -1622,6 +1720,8 @@ export function getBootstrapDataForUser(userId, userEmail) {
     auditLogs,
     pendingInvitations,
     sentInvitations,
+    notifications,
+    savedViews,
     currentUser,
   };
 }

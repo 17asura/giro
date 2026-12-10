@@ -4,16 +4,21 @@ import type {
   BootstrapPayload,
   IntakeForm,
   Issue,
+  IssueAttachment,
   KnowledgeArticle,
   Label,
+  NotificationItem,
   Project,
   ProjectAuditLog,
   ProjectGroup,
   ProjectRole,
   ReleaseVersion,
+  SavedView,
+  SessionInfo,
   Sprint,
   User,
   UserPreferences,
+  ViewMode,
 } from './types';
 
 const TOKEN_STORAGE_KEY = 'giro_session_token';
@@ -44,6 +49,18 @@ function setStoredToken(token: string | null) {
   } catch {
     // ignore storage restriction in sandboxed iframes
   }
+}
+
+export function getAuthenticatedMediaUrl(url: string): string {
+  if (!url) return '#';
+  if (!url.startsWith('/api/attachments/')) return url;
+  const token = getStoredToken();
+  return token ? `${url}?token=${encodeURIComponent(token)}` : url;
+}
+
+export function getEventsStreamUrl(): string {
+  const token = getStoredToken();
+  return token ? `/api/events?token=${encodeURIComponent(token)}` : '/api/events';
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -380,4 +397,67 @@ export const api = {
     request<{ deletedId: string; auditLog?: ProjectAuditLog }>(`/api/kb/${id}`, {
       method: 'DELETE',
     }),
+
+  // Active Sessions
+  sessions: () => request<{ sessions: SessionInfo[] }>('/api/auth/sessions'),
+
+  revokeSession: (id: string) =>
+    request<{ ok: boolean; revokedCurrent: boolean; sessions: SessionInfo[] }>(`/api/auth/sessions/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Notifications
+  notifications: () => request<{ notifications: NotificationItem[] }>('/api/notifications'),
+
+  markNotificationsRead: (opts: { all?: boolean; ids?: string[] }) =>
+    request<{ ok: boolean; notifications: NotificationItem[] }>('/api/notifications/read', {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
+
+  // Saved JQL Views
+  createSavedView: (data: { projectId: string | null; name: string; jql: string; viewMode: ViewMode }) =>
+    request<{ savedView: SavedView }>('/api/saved-views', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  deleteSavedView: (id: string) =>
+    request<{ deletedId: string }>(`/api/saved-views/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Attachments (real file upload & validated external links)
+  addAttachment: (
+    issueId: string,
+    payload: { name: string; url?: string; dataBase64?: string; mimeType?: string }
+  ) =>
+    request<{ issue: Issue; attachment: IssueAttachment; activity: Activity; auditLog?: ProjectAuditLog }>(
+      `/api/issues/${issueId}/attachments`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  removeAttachment: (issueId: string, attId: string) =>
+    request<{ issue: Issue; activity: Activity; auditLog?: ProjectAuditLog }>(
+      `/api/issues/${issueId}/attachments/${attId}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+
+  // Test Outgoing Webhook
+  testIntegrationWebhook: (
+    projectId: string,
+    data: { integrationId?: string; provider?: string; targetUrl: string }
+  ) =>
+    request<{ ok: boolean; statusCode: number; message?: string; error?: string }>(
+      `/api/projects/${projectId}/integrations/test`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    ),
 };

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Avatar,
   Box,
   Button,
@@ -12,6 +13,7 @@ import {
   IconButton,
   LinearProgress,
   MenuItem,
+  Paper,
   Select,
   Stack,
   TextField,
@@ -27,13 +29,15 @@ import {
   ContentCopyRounded,
   DeleteOutlineRounded,
   LinkRounded,
+  LockRounded,
+  OpenInNewRounded,
   SendRounded,
+  UploadFileRounded,
   VerifiedUserRounded,
 } from '@mui/icons-material';
 import type {
   ApprovalStatus,
   Issue,
-  IssueAttachment,
   IssueLink,
   IssuePriority,
   IssueStatus,
@@ -51,7 +55,7 @@ import {
   ISSUE_TYPES,
 } from '../types';
 import { PriorityIcon, StatusIcon, TypeIcon } from './Icons';
-import { api } from '../api';
+import { api, getAuthenticatedMediaUrl } from '../api';
 
 interface IssueDrawerProps {
   issue: Issue | null;
@@ -69,7 +73,12 @@ interface IssueDrawerProps {
   onToggleSubtask: (issueId: string, subtaskId: string) => Promise<void>;
   onDeleteSubtask: (issueId: string, subtaskId: string) => Promise<void>;
   onAddComment: (issueId: string, body: string) => Promise<void>;
-  notify: (msg: string) => void;
+  onAddAttachment?: (
+    issueId: string,
+    payload: { name: string; url?: string; dataBase64?: string; mimeType?: string }
+  ) => Promise<void>;
+  onRemoveAttachment?: (issueId: string, attId: string) => Promise<void>;
+  notify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
 export function IssueDrawer({
@@ -88,9 +97,12 @@ export function IssueDrawer({
   onToggleSubtask,
   onDeleteSubtask,
   onAddComment,
+  onAddAttachment,
+  onRemoveAttachment,
   notify,
 }: IssueDrawerProps) {
   const theme = useTheme();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [descDraft, setDescDraft] = useState('');
   const [subtaskText, setSubtaskText] = useState('');
@@ -101,6 +113,21 @@ export function IssueDrawer({
   const [linkType, setLinkType] = useState<IssueLink['type']>('blocks');
   const [linkTargetKey, setLinkTargetKey] = useState('');
   const [attachName, setAttachName] = useState('');
+  const [attachUrl, setAttachUrl] = useState('');
+  const [attBusy, setAttBusy] = useState(false);
+
+  const mentionMatch = commentText.match(/(?:^|\s)@([^\s@]{0,20})$/);
+  const mentionQuery = mentionMatch ? mentionMatch[1].toLowerCase() : null;
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    return users
+      .filter(
+        (u) =>
+          u.name.toLowerCase().includes(mentionQuery) ||
+          u.email.toLowerCase().includes(mentionQuery)
+      )
+      .slice(0, 5);
+  }, [mentionQuery, users]);
 
   useEffect(() => {
     if (issue) {
@@ -110,6 +137,13 @@ export function IssueDrawer({
   }, [issue?.id, issue?.title, issue?.description]);
 
   if (!issue) return null;
+
+  const currentProject = projects.find((p) => p.id === issue.projectId) || null;
+  const wf = currentProject?.workflowConfig;
+  const isLockedDone = Boolean(wf?.lockDoneIssues && issue.status === 'done');
+  const canReopenDone = ['owner', 'admin'].includes(currentProject?.myRole || 'editor');
+  const strictTransitions = Boolean(wf?.strictTransitions);
+  const allowedTargets = strictTransitions ? wf?.allowedTransitions?.[issue.status] || null : null;
 
   const doneSubtasks = issue.subtasks.filter((s) => s.completed).length;
   const subtaskProgress =
@@ -189,23 +223,60 @@ export function IssueDrawer({
     await onUpdate(issue.id, { links: nextLinks, blockedBy: null });
   };
 
-  const handleAddAttachment = async () => {
-    if (!attachName.trim()) return;
-    const newAtt: IssueAttachment = {
-      id: `att-${Date.now()}`,
-      name: attachName.trim(),
-      sizeLabel: '1.2 MB',
-      url: '#',
-      uploadedAt: new Date().toISOString(),
+  const handleAddAttachmentLink = async () => {
+    const cleanUrl = attachUrl.trim();
+    if (!cleanUrl || !onAddAttachment) return;
+    setAttBusy(true);
+    try {
+      await onAddAttachment(issue.id, {
+        name: attachName.trim() || cleanUrl,
+        url: cleanUrl,
+      });
+      setAttachName('');
+      setAttachUrl('');
+    } finally {
+      setAttBusy(false);
+    }
+  };
+
+  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onAddAttachment) return;
+    if (file.size > 4 * 1024 * 1024) {
+      notify('Ficheiro excede o limite de 4 MB.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      setAttBusy(true);
+      try {
+        await onAddAttachment(issue.id, {
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          dataBase64: reader.result,
+        });
+      } finally {
+        setAttBusy(false);
+      }
     };
-    const nextAtt = [...(issue.attachments || []), newAtt];
-    await onUpdate(issue.id, { attachments: nextAtt });
-    setAttachName('');
+    reader.readAsDataURL(file);
   };
 
   const handleRemoveAttachment = async (attId: string) => {
-    const nextAtt = (issue.attachments || []).filter((a) => a.id !== attId);
-    await onUpdate(issue.id, { attachments: nextAtt });
+    if (onRemoveAttachment) {
+      await onRemoveAttachment(issue.id, attId);
+    } else {
+      const nextAtt = (issue.attachments || []).filter((a) => a.id !== attId);
+      await onUpdate(issue.id, { attachments: nextAtt });
+    }
+  };
+
+  const insertMention = (user: User) => {
+    if (mentionMatch === null) return;
+    const prefix = commentText.slice(0, commentText.length - mentionMatch[1].length - 1);
+    setCommentText(`${prefix}@${user.name.split(' ')[0]} `);
   };
 
   return (
@@ -309,6 +380,20 @@ export function IssueDrawer({
       {/* Main Content */}
       <Box sx={{ flex: 1, overflowY: 'auto', p: 2.5 }}>
         <Stack spacing={2.25}>
+          {isLockedDone && (
+            <Alert
+              severity="warning"
+              variant="outlined"
+              icon={<LockRounded fontSize="small" />}
+              sx={{ borderRadius: 2, fontSize: '0.78rem', fontWeight: 600 }}
+            >
+              Esta tarefa está Concluída e protegida pelo workflow.{' '}
+              {canReopenDone
+                ? 'Reabre o Estado abaixo antes de editar campos.'
+                : 'Apenas Administradores podem reabri-la.'}
+            </Alert>
+          )}
+
           {/* Editable Title */}
           <TextField
             fullWidth
@@ -392,15 +477,28 @@ export function IssueDrawer({
               </Typography>
               <Select
                 value={issue.status}
+                disabled={isLockedDone && !canReopenDone}
                 onChange={(e) => onUpdate(issue.id, { status: e.target.value as IssueStatus })}
                 sx={{ fontSize: '0.8rem' }}
               >
-                {ISSUE_STATUSES.map((s) => (
-                  <MenuItem key={s.value} value={s.value} sx={{ gap: 1, fontSize: '0.8rem' }}>
-                    <StatusIcon status={s.value} size={14} />
-                    {s.label}
-                  </MenuItem>
-                ))}
+                {ISSUE_STATUSES.map((s) => {
+                  const disallowed =
+                    Boolean(allowedTargets) &&
+                    s.value !== issue.status &&
+                    !allowedTargets!.includes(s.value);
+                  return (
+                    <MenuItem
+                      key={s.value}
+                      value={s.value}
+                      disabled={disallowed}
+                      sx={{ gap: 1, fontSize: '0.8rem' }}
+                    >
+                      <StatusIcon status={s.value} size={14} />
+                      {s.label}
+                      {disallowed ? ' (Restrito)' : ''}
+                    </MenuItem>
+                  );
+                })}
               </Select>
             </FormControl>
 
@@ -908,19 +1006,38 @@ export function IssueDrawer({
                 <Stack
                   key={att.id}
                   direction="row"
-                  sx={{ justifyContent: "space-between", alignItems: "center",
+                  sx={{
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
                     px: 1.2,
-                    py: 0.5,
+                    py: 0.55,
                     borderRadius: 1.5,
                     bgcolor: alpha(theme.palette.text.primary, 0.03),
                   }}
                 >
-                  <Typography sx={{ fontSize: '0.76rem', fontWeight: 600 }}>
-                    {att.name}{' '}
-                    <Typography component="span" variant="caption" sx={{ color: 'text.secondary' }}>
+                  <Box
+                    component="a"
+                    href={att.url === '#' ? undefined : getAuthenticatedMediaUrl(att.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    sx={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 0.75,
+                      color: att.url === '#' ? 'text.primary' : 'primary.main',
+                      textDecoration: 'none',
+                      minWidth: 0,
+                      '&:hover': att.url !== '#' ? { textDecoration: 'underline' } : undefined,
+                    }}
+                  >
+                    <Typography noWrap sx={{ fontSize: '0.76rem', fontWeight: 600 }}>
+                      {att.name}
+                    </Typography>
+                    <Typography component="span" variant="caption" sx={{ color: 'text.secondary', flexShrink: 0 }}>
                       ({att.sizeLabel})
                     </Typography>
-                  </Typography>
+                    {att.url && att.url !== '#' && <OpenInNewRounded sx={{ fontSize: 12, flexShrink: 0 }} />}
+                  </Box>
                   <IconButton size="small" onClick={() => handleRemoveAttachment(att.id)}>
                     <CloseRounded sx={{ fontSize: 14 }} />
                   </IconButton>
@@ -928,16 +1045,47 @@ export function IssueDrawer({
               ))}
             </Stack>
 
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-              <TextField
+            <input
+              ref={fileInputRef}
+              type="file"
+              hidden
+              onChange={handleFilePicked}
+            />
+            <Stack spacing={0.85}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.85}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  placeholder="https://... (Figma, Docs, PR)"
+                  value={attachUrl}
+                  onChange={(e) => setAttachUrl(e.target.value)}
+                />
+                <TextField
+                  size="small"
+                  placeholder="Título (opcional)"
+                  value={attachName}
+                  onChange={(e) => setAttachName(e.target.value)}
+                  sx={{ width: { xs: '100%', sm: 155 } }}
+                />
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={!attachUrl.trim() || attBusy}
+                  onClick={handleAddAttachmentLink}
+                  sx={{ flexShrink: 0, minHeight: 38 }}
+                >
+                  Ligar URL
+                </Button>
+              </Stack>
+              <Button
+                variant="outlined"
                 size="small"
-                fullWidth
-                placeholder="Nome do ficheiro ou link (ex: arquitetura-v2.pdf)"
-                value={attachName}
-                onChange={(e) => setAttachName(e.target.value)}
-              />
-              <Button variant="outlined" size="small" onClick={handleAddAttachment} sx={{ flexShrink: 0, minHeight: 38 }}>
-                Anexar
+                disabled={attBusy}
+                startIcon={<UploadFileRounded fontSize="small" />}
+                onClick={() => fileInputRef.current?.click()}
+                sx={{ alignSelf: 'flex-start', fontSize: '0.74rem' }}
+              >
+                {attBusy ? 'A carregar...' : 'Carregar ficheiro (máx. 4 MB)'}
               </Button>
             </Stack>
           </Box>
@@ -999,35 +1147,90 @@ export function IssueDrawer({
               })}
             </Stack>
 
-            <Stack direction="row" spacing={1}>
-              <TextField
-                fullWidth
-                size="small"
-                placeholder="Escrever comentário ou mencionar @colega..."
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && commentText.trim()) {
-                    e.preventDefault();
-                    onAddComment(issue.id, commentText.trim());
-                    setCommentText('');
-                  }
-                }}
-              />
-              <Button
-                variant="contained"
-                size="small"
-                endIcon={<SendRounded sx={{ fontSize: 14 }} />}
-                onClick={() => {
-                  if (commentText.trim()) {
-                    onAddComment(issue.id, commentText.trim());
-                    setCommentText('');
-                  }
-                }}
-              >
-                Enviar
-              </Button>
-            </Stack>
+            <Box sx={{ position: 'relative' }}>
+              {mentionCandidates.length > 0 && (
+                <Paper
+                  elevation={4}
+                  sx={{
+                    position: 'absolute',
+                    bottom: '100%',
+                    left: 0,
+                    right: 60,
+                    mb: 0.75,
+                    p: 0.5,
+                    borderRadius: 2,
+                    zIndex: 10,
+                    border: `1px solid ${theme.palette.divider}`,
+                  }}
+                >
+                  <Typography variant="caption" sx={{ px: 1, py: 0.35, display: 'block', fontWeight: 700, color: 'text.secondary' }}>
+                    Mencionar membro
+                  </Typography>
+                  {mentionCandidates.map((u) => (
+                    <Box
+                      key={u.id}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        insertMention(u);
+                      }}
+                      sx={{
+                        px: 1,
+                        py: 0.6,
+                        borderRadius: 1.5,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1,
+                        cursor: 'pointer',
+                        '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.1) },
+                      }}
+                    >
+                      <Avatar sx={{ width: 20, height: 20, fontSize: '0.6rem', bgcolor: u.color }}>
+                        {u.initials}
+                      </Avatar>
+                      <Typography sx={{ fontSize: '0.77rem', fontWeight: 700 }}>{u.name}</Typography>
+                      <Typography variant="caption" color="text.secondary" noWrap>
+                        {u.roleTitle}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Paper>
+              )}
+
+              <Stack direction="row" spacing={1}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  placeholder="Escrever comentário ou mencionar @colega..."
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Tab' && mentionCandidates.length > 0) {
+                      e.preventDefault();
+                      insertMention(mentionCandidates[0]);
+                      return;
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey && commentText.trim()) {
+                      e.preventDefault();
+                      onAddComment(issue.id, commentText.trim());
+                      setCommentText('');
+                    }
+                  }}
+                />
+                <Button
+                  variant="contained"
+                  size="small"
+                  endIcon={<SendRounded sx={{ fontSize: 14 }} />}
+                  onClick={() => {
+                    if (commentText.trim()) {
+                      onAddComment(issue.id, commentText.trim());
+                      setCommentText('');
+                    }
+                  }}
+                >
+                  Enviar
+                </Button>
+              </Stack>
+            </Box>
           </Box>
         </Stack>
       </Box>

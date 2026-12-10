@@ -104,8 +104,38 @@ export interface UserPreferences {
   confirmDelete: boolean;
   defaultSwimlane?: SwimlaneMode;
   estimationUnit?: 'points' | 'hours';
-  dataResidency?: 'eu_frankfurt' | 'us_east' | 'local_sqlite';
-  ssoEnforced?: boolean;
+}
+
+export interface SessionInfo {
+  id: string;
+  userAgent: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  actorId: string | null;
+  projectId: string | null;
+  issueId: string | null;
+  kind: 'mention' | 'assigned' | 'approval' | 'invite' | 'comment' | string;
+  title: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface SavedView {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  name: string;
+  jql: string;
+  viewMode: ViewMode;
+  createdAt: string;
 }
 
 export interface ProjectGroup {
@@ -124,6 +154,7 @@ export interface WorkflowConfig {
   requireApprovalOnReview: boolean;
   autoAssignCreatorOnInProgress: boolean;
   lockDoneIssues: boolean;
+  strictTransitions?: boolean;
   allowedTransitions?: Partial<Record<IssueStatus, IssueStatus[]>>;
 }
 
@@ -237,7 +268,10 @@ export interface IssueAttachment {
   id: string;
   name: string;
   url: string;
-  kind?: 'figma' | 'confluence' | 'loom' | 'git' | 'file';
+  kind?: 'figma' | 'confluence' | 'loom' | 'git' | 'file' | 'link';
+  mimeType?: string;
+  sizeBytes?: number;
+  storedName?: string;
   sizeLabel: string;
   addedAt?: string;
   uploadedAt?: string;
@@ -389,6 +423,8 @@ export interface BootstrapPayload {
   auditLogs: ProjectAuditLog[];
   pendingInvitations: ProjectInvitation[];
   sentInvitations: ProjectInvitation[];
+  notifications?: NotificationItem[];
+  savedViews?: SavedView[];
   currentUser?: User;
 }
 
@@ -571,6 +607,7 @@ export const DEFAULT_WORKFLOW_CONFIG: WorkflowConfig = {
   requireApprovalOnReview: false,
   autoAssignCreatorOnInProgress: false,
   lockDoneIssues: false,
+  strictTransitions: false,
   allowedTransitions: {
     triage: ['todo', 'in_progress', 'canceled'],
     todo: ['triage', 'in_progress', 'canceled'],

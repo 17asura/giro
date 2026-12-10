@@ -70,7 +70,7 @@ async function run() {
   const withSample = await userA.req('/api/onboarding/sample', { method: 'POST' });
   assert.equal(withSample.status, 201);
   assert.equal(withSample.data.projects.length, 1);
-  assert.equal(withSample.data.issues.length, 4);
+  assert.equal(withSample.data.issues.length, 5);
   const sampleProjId = withSample.data.projects[0].id;
 
   console.log('4. Criar grupo hierárquico, projeto partilhado e ciclo...');
@@ -200,7 +200,90 @@ async function run() {
   assert.ok(projLogs.some((l) => l.entityType === 'issue' && l.actorName === 'Bruno Leitor' && l.changes.some((c) => c.field === 'Estado' && c.to === 'Concluído')), 'Histórico deve identificar mudança de estado pelo Bruno');
   assert.ok(projLogs.some((l) => l.entityType === 'member' && l.actorName === 'Ana Dona' && l.entityLabel === 'Bruno Leitor'), 'Histórico deve registar alterações de permissões de membros');
 
-  console.log('9. Concluir ciclo e limpar recursos de teste...');
+  console.log('9. Validar workflow estrito, @menções, anexos reais, vistas guardadas e sessões...');
+  // Enable lockDoneIssues & strictTransitions on shared project
+  const wfUpdate = await userA.req(`/api/projects/${projectId}`, {
+    method: 'PATCH',
+    body: {
+      workflowConfig: {
+        requireApprovalOnReview: false,
+        autoAssignCreatorOnInProgress: false,
+        lockDoneIssues: true,
+        strictTransitions: true,
+        allowedTransitions: {
+          triage: ['todo', 'in_progress', 'canceled'],
+          todo: ['triage', 'in_progress', 'canceled'],
+          in_progress: ['todo', 'in_review', 'done', 'canceled'],
+          in_review: ['in_progress', 'done', 'canceled'],
+          done: ['in_review', 'in_progress'],
+          canceled: ['triage', 'todo'],
+        },
+      },
+    },
+  });
+  assert.equal(wfUpdate.status, 200);
+
+  // Locked done issue cannot be edited by editor while status remains done
+  const lockedEdit = await userC.req(`/api/issues/${issueId}`, {
+    method: 'PATCH',
+    body: { title: 'Edição bloqueada' },
+  });
+  assert.equal(lockedEdit.status, 409, 'Workflow lockDoneIssues deve bloquear edição de tarefa concluída');
+
+  // Editor cannot reopen a locked done issue
+  const lockedReopenByEditor = await userC.req(`/api/issues/${issueId}`, {
+    method: 'PATCH',
+    body: { status: 'in_progress' },
+  });
+  assert.equal(lockedReopenByEditor.status, 409, 'Apenas Administradores podem reabrir tarefas Concluídas quando bloqueadas');
+
+  // Owner reopens done -> in_review, then verifies strictTransitions blocks in_review -> todo
+  const ownerReopen = await userA.req(`/api/issues/${issueId}`, {
+    method: 'PATCH',
+    body: { status: 'in_review' },
+  });
+  assert.equal(ownerReopen.status, 200);
+  const blockedTransition = await userA.req(`/api/issues/${issueId}`, {
+    method: 'PATCH',
+    body: { status: 'todo' },
+  });
+  assert.equal(blockedTransition.status, 409, 'Workflow strictTransitions deve bloquear in_review -> todo');
+
+  // Comment with @mention triggers real notification for Bruno
+  const mentionComment = await userA.req(`/api/issues/${issueId}/activities`, {
+    method: 'POST',
+    body: { content: 'Bom trabalho @Bruno!' },
+  });
+  assert.equal(mentionComment.status, 201);
+  const notifsB = await userB.req('/api/notifications');
+  assert.equal(notifsB.status, 200);
+  assert.ok(notifsB.data.notifications.some((n) => n.kind === 'mention'), 'Bruno deve receber notificação de @menção');
+
+  // Upload real attachment and fetch it back
+  const fileB64 = Buffer.from('Relatorio Giro QA\nOK', 'utf8').toString('base64');
+  const attRes = await userA.req(`/api/issues/${issueId}/attachments`, {
+    method: 'POST',
+    body: { name: 'qa-report.txt', mimeType: 'text/plain', dataBase64: fileB64 },
+  });
+  assert.equal(attRes.status, 201);
+  assert.ok(attRes.data.attachment?.url?.startsWith('/api/attachments/'));
+  const attFetch = await fetch(`${BASE}${attRes.data.attachment.url}`, {
+    headers: { Cookie: userA.cookie },
+  });
+  assert.equal(attFetch.status, 200);
+  assert.equal(await attFetch.text(), 'Relatorio Giro QA\nOK');
+
+  // Saved JQL View + Active Sessions
+  const svRes = await userA.req('/api/saved-views', {
+    method: 'POST',
+    body: { projectId, name: 'Críticas em Curso', jql: 'priority = urgent', viewMode: 'board' },
+  });
+  assert.equal(svRes.status, 201);
+  const sessRes = await userA.req('/api/auth/sessions');
+  assert.equal(sessRes.status, 200);
+  assert.ok(sessRes.data.sessions.length >= 1 && sessRes.data.sessions.some((s) => s.isCurrent));
+
+  console.log('10. Concluir ciclo e limpar recursos de teste...');
   await userA.req(`/api/sprints/${sprintId}`, {
     method: 'PATCH',
     body: { status: 'completed', moveUnfinishedTo: null },

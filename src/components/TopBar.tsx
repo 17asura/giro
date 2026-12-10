@@ -12,6 +12,7 @@ import {
   InputAdornment,
   Menu,
   MenuItem,
+  Popover,
   Select,
   Stack,
   TextField,
@@ -25,9 +26,11 @@ import {
   AddRounded,
   AutoAwesomeRounded,
   BoltRounded,
+  BookmarkAddRounded,
   CalendarMonthRounded,
   ClearRounded,
   CodeRounded,
+  DoneAllRounded,
   ExploreRounded,
   FilterListRounded,
   GroupAddRounded,
@@ -35,6 +38,8 @@ import {
   InboxRounded,
   InsightsRounded,
   MenuRounded,
+  NotificationsNoneRounded,
+  NotificationsRounded,
   RefreshRounded,
   SearchRounded,
   TimelineRounded,
@@ -48,6 +53,7 @@ import type {
   IssuePriority,
   IssueStatus,
   Label,
+  NotificationItem,
   Project,
   ProjectGroup,
   ScopeSelection,
@@ -89,6 +95,10 @@ interface TopBarProps {
   onOpenCreateIssue?: () => void;
   onOpenCommandPalette?: () => void;
   canCreateIssue?: boolean;
+  notifications?: NotificationItem[];
+  onMarkNotificationsRead?: (opts: { all?: boolean; ids?: string[] }) => void;
+  onSelectNotification?: (n: NotificationItem) => void;
+  onSaveJqlView?: (name: string, jql: string, viewMode: ViewMode) => Promise<void>;
 }
 
 export function TopBar({
@@ -119,11 +129,19 @@ export function TopBar({
   onOpenCreateIssue,
   onOpenCommandPalette,
   canCreateIssue = true,
+  notifications = [],
+  onMarkNotificationsRead,
+  onSelectNotification,
+  onSaveJqlView,
 }: TopBarProps) {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
+  const [notifAnchor, setNotifAnchor] = useState<null | HTMLElement>(null);
+  const [saveViewAnchor, setSaveViewAnchor] = useState<null | HTMLElement>(null);
+  const [savedViewName, setSavedViewName] = useState('');
   const [rovoConverting, setRovoConverting] = useState(false);
+  const unreadNotifCount = notifications.filter((n) => !n.readAt).length;
 
   const activeProject =
     scope.type === 'project' ? projects.find((p) => p.id === scope.projectId) || null : null;
@@ -360,7 +378,7 @@ export function TopBar({
           <Stack
             direction="row"
             spacing={0.65}
-            sx={{ display: { xs: 'none', lg: 'flex' }, pl: 0.5 }}
+            sx={{ display: { xs: 'none', xl: 'flex' }, pl: 0.5 }}
           >
             <Chip
               label="Meus Itens (M)"
@@ -556,10 +574,10 @@ export function TopBar({
             value={view}
             onChange={(_, next) => next && onViewChange(next)}
             sx={{
-              display: { xs: 'none', xl: 'inline-flex' },
+              display: { xs: 'none', lg: 'inline-flex' },
               height: 33,
               '& .MuiToggleButton-root': {
-                px: 1,
+                px: 0.9,
                 py: 0.45,
                 border: `1px solid ${theme.palette.divider}`,
                 '&.Mui-selected': {
@@ -615,6 +633,31 @@ export function TopBar({
               </Tooltip>
             </ToggleButton>
           </ToggleButtonGroup>
+
+          {/* Notifications Bell */}
+          <Tooltip title="Notificações & Menções">
+            <IconButton
+              size="small"
+              aria-label="Abrir notificações"
+              onClick={(e) => setNotifAnchor(e.currentTarget)}
+              sx={{
+                width: 33,
+                height: 33,
+                border: `1px solid ${
+                  unreadNotifCount > 0 ? alpha(theme.palette.primary.main, 0.45) : theme.palette.divider
+                }`,
+                color: unreadNotifCount > 0 ? 'primary.main' : 'text.secondary',
+              }}
+            >
+              <Badge badgeContent={unreadNotifCount} color="primary" max={99}>
+                {unreadNotifCount > 0 ? (
+                  <NotificationsRounded sx={{ fontSize: 17 }} />
+                ) : (
+                  <NotificationsNoneRounded sx={{ fontSize: 17 }} />
+                )}
+              </Badge>
+            </IconButton>
+          </Tooltip>
 
           <Tooltip title="Abrir Tour Guiado da App">
             <IconButton
@@ -805,6 +848,26 @@ export function TopBar({
                 Rovo NL → JQL
               </Button>
             </Tooltip>
+
+            {onSaveJqlView && (
+              <Tooltip title="Guardar esta consulta JQL na barra lateral">
+                <span>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<BookmarkAddRounded fontSize="small" />}
+                    disabled={!jqlValid || !String(filters.jqlQuery || '').trim()}
+                    onClick={(e) => {
+                      setSavedViewName('');
+                      setSaveViewAnchor(e.currentTarget);
+                    }}
+                    sx={{ whiteSpace: 'nowrap', minHeight: 36 }}
+                  >
+                    Guardar vista
+                  </Button>
+                </span>
+              </Tooltip>
+            )}
           </Stack>
 
           <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', overflowX: 'auto', pb: 0.2 }}>
@@ -841,6 +904,161 @@ export function TopBar({
           </Stack>
         </Box>
       </Collapse>
+
+      {/* Save JQL View Popover */}
+      <Popover
+        open={Boolean(saveViewAnchor)}
+        anchorEl={saveViewAnchor}
+        onClose={() => setSaveViewAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        slotProps={{ paper: { sx: { p: 1.75, width: 280, mt: 0.75, borderRadius: 2.5 } } }}
+      >
+        <Box
+          component="form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!savedViewName.trim() || !onSaveJqlView || !filters.jqlQuery?.trim()) return;
+            await onSaveJqlView(savedViewName.trim(), filters.jqlQuery.trim(), view);
+            setSaveViewAnchor(null);
+            setSavedViewName('');
+          }}
+        >
+          <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', mb: 1 }}>
+            Guardar Vista JQL
+          </Typography>
+          <Stack direction="row" spacing={0.75}>
+            <TextField
+              autoFocus
+              size="small"
+              fullWidth
+              placeholder="Ex: Bugs Urgentes"
+              value={savedViewName}
+              onChange={(e) => setSavedViewName(e.target.value)}
+            />
+            <Button type="submit" size="small" variant="contained" disabled={!savedViewName.trim()}>
+              Guardar
+            </Button>
+          </Stack>
+        </Box>
+      </Popover>
+
+      {/* Notifications Popover */}
+      <Popover
+        open={Boolean(notifAnchor)}
+        anchorEl={notifAnchor}
+        onClose={() => setNotifAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        slotProps={{
+          paper: {
+            sx: {
+              width: { xs: 'calc(100vw - 24px)', sm: 360 },
+              maxHeight: 440,
+              mt: 1,
+              borderRadius: 2.5,
+              display: 'flex',
+              flexDirection: 'column',
+            },
+          },
+        }}
+      >
+        <Stack
+          direction="row"
+          sx={{
+            px: 2,
+            py: 1.25,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: `1px solid ${theme.palette.divider}`,
+          }}
+        >
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+            <NotificationsRounded color="primary" fontSize="small" />
+            <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+              Notificações
+            </Typography>
+            {unreadNotifCount > 0 && (
+              <Chip label={unreadNotifCount} size="small" color="primary" sx={{ height: 18, fontSize: '0.66rem', fontWeight: 700 }} />
+            )}
+          </Stack>
+          {unreadNotifCount > 0 && onMarkNotificationsRead && (
+            <Button
+              size="small"
+              startIcon={<DoneAllRounded sx={{ fontSize: 14 }} />}
+              onClick={() => onMarkNotificationsRead({ all: true })}
+              sx={{ fontSize: '0.7rem', py: 0.2 }}
+            >
+              Marcar lidas
+            </Button>
+          )}
+        </Stack>
+        <Box sx={{ overflowY: 'auto', flex: 1 }}>
+          {notifications.length === 0 ? (
+            <Box sx={{ py: 4, px: 2, textAlign: 'center' }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                Sem notificações recentes
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Menções (@nome), atribuições, aprovações e convites aparecem aqui em tempo real.
+              </Typography>
+            </Box>
+          ) : (
+            notifications.map((n) => {
+              const unread = !n.readAt;
+              return (
+                <Box
+                  key={n.id}
+                  onClick={() => {
+                    if (unread && onMarkNotificationsRead) {
+                      onMarkNotificationsRead({ ids: [n.id] });
+                    }
+                    onSelectNotification?.(n);
+                    setNotifAnchor(null);
+                  }}
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    cursor: 'pointer',
+                    borderBottom: `1px solid ${theme.palette.divider}`,
+                    bgcolor: unread ? alpha(theme.palette.primary.main, isDark ? 0.1 : 0.06) : 'transparent',
+                    '&:hover': {
+                      bgcolor: alpha(theme.palette.primary.main, isDark ? 0.14 : 0.09),
+                    },
+                  }}
+                >
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+                    <Typography sx={{ fontSize: '0.8rem', fontWeight: unread ? 700 : 600 }}>
+                      {n.title}
+                    </Typography>
+                    {unread && (
+                      <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'primary.main', mt: 0.7, flexShrink: 0 }} />
+                    )}
+                  </Stack>
+                  {n.body && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                        mt: 0.25,
+                      }}
+                    >
+                      {n.body}
+                    </Typography>
+                  )}
+                  <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem', display: 'block', mt: 0.4 }}>
+                    {new Date(n.createdAt).toLocaleString('pt-PT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </Typography>
+                </Box>
+              );
+            })
+          )}
+        </Box>
+      </Popover>
 
       {/* Filter Menu Popover */}
       <Menu

@@ -27,6 +27,7 @@ interface CalendarViewProps {
   releases: ReleaseVersion[];
   onSelectIssue: (id: string) => void;
   onOpenCreate: () => void;
+  onScheduleIssue?: (issueId: string, dueDate: string) => Promise<void>;
 }
 
 const WEEKDAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
@@ -43,6 +44,7 @@ export function CalendarView({
   sprints,
   releases,
   onSelectIssue,
+  onScheduleIssue,
 }: CalendarViewProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -90,11 +92,13 @@ export function CalendarView({
       return map[iso];
     };
 
-    issues.forEach((issue, idx) => {
-      let targetIso = issue.dueDate || issue.startDate;
+    const unscheduled: Issue[] = [];
+
+    issues.forEach((issue) => {
+      const targetIso = issue.dueDate || issue.startDate;
       if (!targetIso) {
-        const fallbackDay = ((idx * 3 + 4) % 26) + 1;
-        targetIso = toIsoDate(new Date(cursorDate.getFullYear(), cursorDate.getMonth(), fallbackDay));
+        unscheduled.push(issue);
+        return;
       }
       ensureBucket(targetIso).issues.push(issue);
     });
@@ -111,7 +115,12 @@ export function CalendarView({
     });
 
     return map;
-  }, [issues, releases, sprints, cursorDate]);
+  }, [issues, releases, sprints]);
+
+  const unscheduledIssues = useMemo(
+    () => issues.filter((i) => !i.dueDate && !i.startDate),
+    [issues]
+  );
 
   const monthTitle = cursorDate.toLocaleDateString('pt-PT', {
     month: 'long',
@@ -502,6 +511,78 @@ export function CalendarView({
               })}
             </Box>
           </Box>
+        </Paper>
+      )}
+
+      {/* Unscheduled Items Drawer / Strip */}
+      {unscheduledIssues.length > 0 && (
+        <Paper
+          variant="outlined"
+          sx={{
+            p: { xs: 1.5, md: 2 },
+            borderRadius: 3,
+            bgcolor: 'background.paper',
+          }}
+        >
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            sx={{ alignItems: { xs: 'flex-start', sm: 'center' }, justifyContent: 'space-between', mb: 1.25, gap: 0.75 }}
+          >
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                Por agendar ({unscheduledIssues.length})
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Itens sem data de início ou prazo definido
+              </Typography>
+            </Stack>
+            <Typography variant="caption" className="font-mono" color="primary.main" sx={{ fontWeight: 700 }}>
+              Dia selecionado: {new Date(selectedIso).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' })}
+            </Typography>
+          </Stack>
+
+          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.85 }}>
+            {unscheduledIssues.slice(0, 12).map((issue) => (
+              <Paper
+                key={issue.id}
+                variant="outlined"
+                sx={{
+                  px: 1.2,
+                  py: 0.7,
+                  borderRadius: 2,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.8,
+                  maxWidth: 320,
+                }}
+              >
+                <TypeIcon type={issue.type} size={13} />
+                <Box
+                  onClick={() => onSelectIssue(issue.id)}
+                  sx={{ minWidth: 0, cursor: 'pointer' }}
+                >
+                  <Typography variant="caption" noWrap sx={{ fontWeight: 700, display: 'block', maxWidth: 165 }}>
+                    {issue.identifier} · {issue.title}
+                  </Typography>
+                </Box>
+                {onScheduleIssue && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => onScheduleIssue(issue.id, selectedIso)}
+                    sx={{ fontSize: '0.66rem', py: 0.2, px: 0.85, minWidth: 0, flexShrink: 0 }}
+                  >
+                    Agendar
+                  </Button>
+                )}
+              </Paper>
+            ))}
+            {unscheduledIssues.length > 12 && (
+              <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center', pl: 0.5 }}>
+                +{unscheduledIssues.length - 12} outros itens sem data
+              </Typography>
+            )}
+          </Stack>
         </Paper>
       )}
     </Box>

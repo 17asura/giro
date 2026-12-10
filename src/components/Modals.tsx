@@ -33,6 +33,7 @@ import {
   CloseRounded,
   CreateNewFolderRounded,
   DeleteOutlineRounded,
+  DevicesRounded,
   DownloadRounded,
   KeyboardRounded,
   PaletteRounded,
@@ -50,6 +51,7 @@ import type {
   ProjectGroup,
   ProjectManagementStyle,
   ProjectTemplate,
+  SessionInfo,
   ThemePaletteId,
   User,
   UserPreferences,
@@ -616,6 +618,44 @@ export function ProjectModal({
                   </Typography>
                 }
               />
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={Boolean(workflowConfig.lockDoneIssues)}
+                    onChange={(e) =>
+                      setWorkflowConfig((wc) => ({
+                        ...wc,
+                        lockDoneIssues: e.target.checked,
+                      }))
+                    }
+                  />
+                }
+                label={
+                  <Typography variant="caption">
+                    Bloquear edições em tarefas Concluídas (reabertura restrita a Admin)
+                  </Typography>
+                }
+              />
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={Boolean(workflowConfig.strictTransitions)}
+                    onChange={(e) =>
+                      setWorkflowConfig((wc) => ({
+                        ...wc,
+                        strictTransitions: e.target.checked,
+                      }))
+                    }
+                  />
+                }
+                label={
+                  <Typography variant="caption">
+                    Impor transições estritas de estado do fluxo (Triagem → Por Fazer → Curso → Revisão → Concluído)
+                  </Typography>
+                }
+              />
             </Stack>
           </Box>
         </Stack>
@@ -679,6 +719,8 @@ export function SettingsModal({
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [pwMsg, setPwMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -687,6 +729,12 @@ export function SettingsModal({
       setCurPw('');
       setNewPw('');
       setPwMsg(null);
+      setSessionsLoading(true);
+      api
+        .sessions()
+        .then((res) => setSessions(res.sessions))
+        .catch(() => {})
+        .finally(() => setSessionsLoading(false));
     }
   }, [open, currentUser]);
 
@@ -958,6 +1006,73 @@ export function SettingsModal({
                 </Stack>
               </Stack>
             </Box>
+
+            <Divider />
+
+            <Box>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 1.25 }}>
+                <DevicesRounded fontSize="small" color="primary" />
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                  SESSÕES ATIVAS &amp; DISPOSITIVOS ({sessions.length})
+                </Typography>
+              </Stack>
+              <Stack spacing={0.85}>
+                {sessionsLoading && sessions.length === 0 ? (
+                  <Typography variant="caption" color="text.secondary">
+                    A carregar sessões...
+                  </Typography>
+                ) : (
+                  sessions.map((s) => (
+                    <Paper
+                      key={s.id}
+                      variant="outlined"
+                      sx={{
+                        p: 1.2,
+                        borderRadius: 2,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 1,
+                        bgcolor: s.isCurrent ? alpha(theme.palette.primary.main, 0.06) : undefined,
+                      }}
+                    >
+                      <Box sx={{ minWidth: 0 }}>
+                        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                          <Typography variant="caption" noWrap sx={{ fontWeight: 700, maxWidth: 260 }}>
+                            {s.userAgent}
+                          </Typography>
+                          {s.isCurrent && (
+                            <Chip label="Atual" size="small" color="success" sx={{ height: 17, fontSize: '0.6rem', fontWeight: 700 }} />
+                          )}
+                        </Stack>
+                        <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.67rem', display: 'block' }}>
+                          Última atividade: {new Date(s.lastActiveAt).toLocaleString('pt-PT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        </Typography>
+                      </Box>
+                      {!s.isCurrent && (
+                        <Button
+                          size="small"
+                          color="error"
+                          variant="outlined"
+                          onClick={async () => {
+                            try {
+                              const res = await api.revokeSession(s.id);
+                              setSessions(res.sessions);
+                              onNotify('Sessão terminada com sucesso.', 'success');
+                            } catch (err: any) {
+                              onNotify(err?.message || 'Erro ao terminar sessão.', 'error');
+                            }
+                          }}
+                          sx={{ flexShrink: 0, fontSize: '0.7rem', py: 0.25 }}
+                        >
+                          Terminar
+                        </Button>
+                      )}
+                    </Paper>
+                  ))
+                )}
+              </Stack>
+            </Box>
           </Stack>
         )}
 
@@ -965,44 +1080,13 @@ export function SettingsModal({
           <Stack spacing={2}>
             <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: alpha(theme.palette.action.hover, 0.25) }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                Segurança, Governação &amp; Base de Dados SQLite (WAL)
+                Base de Dados SQLite Local (WAL)
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 {snapshot.groups.length} grupos hierárquicos · {snapshot.projects.length} projetos ·{' '}
-                {snapshot.sprints.length} sprints · {snapshot.issues.length} itens guardados em disco.
+                {snapshot.sprints.length} sprints · {snapshot.issues.length} itens guardados em disco com sincronização SSE em tempo real.
               </Typography>
             </Paper>
-
-            <FormControl fullWidth size="small">
-              <InputLabel>Residência de Dados (Compliance)</InputLabel>
-              <Select
-                label="Residência de Dados (Compliance)"
-                value={preferences.dataResidency || 'eu_frankfurt'}
-                onChange={(e) =>
-                  onUpdatePreferences({
-                    dataResidency: e.target.value as UserPreferences['dataResidency'],
-                  })
-                }
-              >
-                <MenuItem value="eu_frankfurt">União Europeia (GDPR · Frankfurt)</MenuItem>
-                <MenuItem value="us_east">Estados Unidos (SOC2 · Virgínia)</MenuItem>
-                <MenuItem value="local_sqlite">Instância Local Isolada (SQLite WAL)</MenuItem>
-              </Select>
-            </FormControl>
-
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={Boolean(preferences.ssoEnforced)}
-                  onChange={(e) => onUpdatePreferences({ ssoEnforced: e.target.checked })}
-                />
-              }
-              label={
-                <Typography variant="body2">
-                  Exigir autenticação SAML / SSO e auditoria de sessão reforçada
-                </Typography>
-              }
-            />
 
             <Divider />
 

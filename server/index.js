@@ -5,12 +5,14 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import {
+  ATTACHMENTS_DIR,
   db,
   initSchema,
   seedIfEmpty,
   createStarterSampleForUser,
   getBootstrapDataForUser,
   getMemberRole,
+  createNotification,
   resolveGroupPath,
   collectGroupTreeIds,
   recordProjectAudit,
@@ -36,7 +38,9 @@ import {
   getSessionCookieHeader,
   hashPassword,
   isValidEmail,
+  listUserSessions,
   recordFailedLogin,
+  revokeUserSession,
   sanitizeUser,
   verifyPassword,
 } from './auth.js';
@@ -125,12 +129,174 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(body);
 }
 
+class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+const sseClients = new Map(); // userId -> Set<ServerResponse>
+
+function addSseClient(userId, res) {
+  if (!sseClients.has(userId)) sseClients.set(userId, new Set());
+  sseClients.get(userId).add(res);
+}
+
+function removeSseClient(userId, res) {
+  const set = sseClients.get(userId);
+  if (!set) return;
+  set.delete(res);
+  if (set.size === 0) sseClients.delete(userId);
+}
+
+function sendSseToUser(userId, event, data) {
+  const set = sseClients.get(userId);
+  if (!set || set.size === 0) return;
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const clientRes of [...set]) {
+    try {
+      clientRes.write(payload);
+    } catch {
+      removeSseClient(userId, clientRes);
+    }
+  }
+}
+
+function broadcastProjectSync(projectId, actorId = null, reason = 'update') {
+  if (!projectId) return;
+  const members = db.prepare('SELECT user_id FROM project_members WHERE project_id = ?').all(projectId);
+  for (const m of members) {
+    sendSseToUser(m.user_id, 'sync', { projectId, actorId, reason, ts: Date.now() });
+  }
+}
+
+function pushNotification(opts) {
+  const notif = createNotification(opts);
+  if (notif) {
+    sendSseToUser(notif.userId, 'notification', notif);
+  }
+  return notif;
+}
+
+function extractMentionedUserIds(projectId, content) {
+  const text = String(content || '').trim();
+  if (!text.includes('@')) return [];
+  const members = db
+    .prepare(
+      `SELECT u.id, u.name, u.email
+       FROM project_members pm
+       JOIN users u ON u.id = pm.user_id
+       WHERE pm.project_id = ?`
+    )
+    .all(projectId);
+  const matched = new Set();
+  for (const m of members) {
+    const fullName = String(m.name || '').trim().toLowerCase();
+    const firstName = fullName.split(/\s+/)[0] || '';
+    const emailLocal = String(m.email || '').split('@')[0]?.toLowerCase() || '';
+    const slug = fullName.replace(/\s+/g, '');
+    const candidates = [fullName, slug, firstName, emailLocal].filter((c) => c.length >= 2);
+    for (const cand of candidates) {
+      const escaped = cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(^|\\s)@${escaped}(?=$|[\\s.,:;!?\\)\\]])`, 'i');
+      if (re.test(text)) {
+        matched.add(m.id);
+        break;
+      }
+    }
+  }
+  return [...matched];
+}
+
+function isSafeWebhookUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (!['http:', 'https:'].includes(u.protocol)) return null;
+    const h = u.hostname.toLowerCase();
+    if (h === '169.254.169.254' || h === 'metadata.google.internal') return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+function buildWebhookPayload(integ, eventName, summaryText, extra = {}) {
+  const url = String(integ?.targetUrl || '').toLowerCase();
+  const provider = String(integ?.provider || '').toLowerCase();
+  if (provider === 'slack' || url.includes('hooks.slack.com')) {
+    return { text: summaryText, ...extra };
+  }
+  if (url.includes('discord.com/api/webhooks') || url.includes('discordapp.com/api/webhooks')) {
+    return { content: summaryText, ...extra };
+  }
+  return {
+    event: eventName,
+    source: 'Giro',
+    text: summaryText,
+    timestamp: new Date().toISOString(),
+    ...extra,
+  };
+}
+
+function dispatchProjectWebhooks(projectRow, eventName, summaryText, extra = {}) {
+  if (!projectRow?.integrations_json) return;
+  let integrations = [];
+  try {
+    integrations = JSON.parse(projectRow.integrations_json || '[]');
+  } catch {
+    return;
+  }
+  for (const integ of integrations) {
+    if (!integ?.connected || !integ?.targetUrl) continue;
+    const url = isSafeWebhookUrl(integ.targetUrl);
+    if (!url) continue;
+    const lowerUrl = url.toLowerCase();
+    if (lowerUrl.includes('slack.com/app_redirect')) continue;
+    const looksLikeHook =
+      lowerUrl.includes('hooks.slack.com') ||
+      lowerUrl.includes('discord.com/api/webhooks') ||
+      lowerUrl.includes('discordapp.com/api/webhooks') ||
+      lowerUrl.includes('webhook') ||
+      lowerUrl.startsWith('http://127.0.0.1') ||
+      lowerUrl.startsWith('http://localhost');
+    if (!looksLikeHook) continue;
+    const body = JSON.stringify(buildWebhookPayload(integ, eventName, summaryText, extra));
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Giro-Webhook/1.0' },
+      body,
+      signal: AbortSignal.timeout(4000),
+    }).catch(() => {});
+  }
+}
+
+function formatBytesLabel(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, bytes || 0)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function removeStoredAttachments(attachments) {
+  for (const att of attachments || []) {
+    if (att?.storedName) {
+      const safeBase = path.basename(att.storedName);
+      const filePath = path.join(ATTACHMENTS_DIR, safeBase);
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  }
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 5_000_000) reject(new Error('Payload too large'));
+      if (raw.length > 7_000_000) reject(new HttpError(413, 'Payload demasiado grande (máximo 4 MB por ficheiro).'));
     });
     req.on('end', () => {
       if (!raw) return resolve({});
@@ -247,6 +413,34 @@ function updateIssueRow(id, patch, actorUser) {
   let nextStatus = patch.status !== undefined ? patch.status : current.status;
   let nextApproval = patch.approvalStatus !== undefined ? patch.approvalStatus : current.approval_status;
   let nextAssignee = patch.assigneeId !== undefined ? patch.assigneeId : current.assignee_id;
+
+  // Enforce project workflow lock & strict state transitions
+  const statusChanged = nextStatus !== current.status;
+  const callerMember = typeof actorUser === 'object' ? getMemberRole(current.project_id, actorUser.id) : null;
+  if (workflowConfig.lockDoneIssues && current.status === 'done') {
+    if (!statusChanged) {
+      throw new HttpError(
+        409,
+        `A tarefa ${current.key} está Concluída e bloqueada pelo workflow do projeto. Reabre o estado antes de editar.`
+      );
+    }
+    if (callerMember && !['owner', 'admin'].includes(callerMember.role)) {
+      throw new HttpError(
+        409,
+        `Apenas o Proprietário ou Administradores podem reabrir tarefas Concluídas (${current.key}).`
+      );
+    }
+  }
+
+  if (statusChanged && workflowConfig.strictTransitions) {
+    const allowed = workflowConfig.allowedTransitions?.[current.status];
+    if (Array.isArray(allowed) && !allowed.includes(nextStatus)) {
+      throw new HttpError(
+        409,
+        `Transição não permitida pelo workflow: "${STATUS_LABELS[current.status] || current.status}" → "${STATUS_LABELS[nextStatus] || nextStatus}".`
+      );
+    }
+  }
 
   // Enforce project workflow rules automatically
   if (nextStatus === 'in_review' && current.status !== 'in_review' && workflowConfig.requireApprovalOnReview) {
@@ -500,6 +694,46 @@ function updateIssueRow(id, patch, actorUser) {
   }
 
   const updated = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(id));
+
+  if (typeof actorUser === 'object') {
+    if (next.assignee_id && next.assignee_id !== current.assignee_id) {
+      pushNotification({
+        userId: next.assignee_id,
+        actorId: actorUser.id,
+        projectId: current.project_id,
+        issueId: id,
+        kind: 'assigned',
+        title: `${actorUser.name} atribuiu-te ${current.key}`,
+        body: next.title,
+      });
+    }
+    if (next.approval_status === 'pending' && current.approval_status !== 'pending') {
+      const approvers = db
+        .prepare("SELECT user_id FROM project_members WHERE project_id = ? AND role IN ('owner', 'admin')")
+        .all(current.project_id);
+      for (const ap of approvers) {
+        pushNotification({
+          userId: ap.user_id,
+          actorId: actorUser.id,
+          projectId: current.project_id,
+          issueId: id,
+          kind: 'approval',
+          title: `Aprovação pendente em ${current.key}`,
+          body: `${actorUser.name} colocou "${next.title}" a aguardar aprovação.`,
+        });
+      }
+    }
+    if (next.status !== current.status || next.assignee_id !== current.assignee_id) {
+      dispatchProjectWebhooks(
+        projectRow,
+        next.status !== current.status ? 'issue.status_changed' : 'issue.updated',
+        `[${current.key}] ${next.title} → ${STATUS_LABELS[next.status] || next.status} (por ${actorUser.name})`,
+        { issueKey: current.key, status: next.status, priority: next.priority }
+      );
+    }
+    broadcastProjectSync(current.project_id, actorUser.id, 'issue_updated');
+  }
+
   return { issue: updated, activities: generatedActivities, auditLog };
 }
 
@@ -745,7 +979,7 @@ async function handleApi(req, res, pathname) {
       'INSERT INTO users (id, name, email, password_hash, role, initials, avatar_color, onboarding_completed, preferences_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)'
     ).run(id, name, email, passwordHash, role, initials, avatarColor, JSON.stringify(DEFAULT_PREFERENCES), new Date().toISOString());
 
-    const session = createSession(db, id);
+    const session = createSession(db, id, req.headers['user-agent'] || '');
     const user = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
 
     return sendJson(
@@ -774,7 +1008,7 @@ async function handleApi(req, res, pathname) {
     }
 
     clearFailedLogins(rateKey);
-    const session = createSession(db, row.id);
+    const session = createSession(db, row.id, req.headers['user-agent'] || '');
     const user = sanitizeUser(row);
 
     return sendJson(
@@ -790,9 +1024,184 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true }, { 'Set-Cookie': getClearSessionCookieHeader(req) });
   }
 
+  // Real-time Server-Sent Events (SSE) stream
+  if (method === 'GET' && pathname === '/api/events') {
+    const sseUser = getAuthenticatedUser(db, req, { allowQueryToken: true });
+    if (!sseUser) {
+      return sendJson(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, userId: sseUser.id })}\n\n`);
+    addSseClient(sseUser.id, res);
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(heartbeat);
+        removeSseClient(sseUser.id, res);
+      }
+    }, 25_000);
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      removeSseClient(sseUser.id, res);
+    });
+    return;
+  }
+
+  // Authenticated attachment download / preview
+  const attDownloadMatch = pathname.match(/^\/api\/attachments\/([^/]+)$/);
+  if (attDownloadMatch && method === 'GET') {
+    const attUser = getAuthenticatedUser(db, req, { allowQueryToken: true });
+    if (!attUser) {
+      return sendJson(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+    }
+    const attId = attDownloadMatch[1];
+    const rows = db
+      .prepare('SELECT project_id, attachments_json FROM issues WHERE attachments_json LIKE ?')
+      .all(`%${attId}%`);
+    let found = null;
+    for (const row of rows) {
+      let list = [];
+      try {
+        list = JSON.parse(row.attachments_json || '[]');
+      } catch {}
+      const item = list.find((a) => a.id === attId && a.storedName);
+      if (item) {
+        const member = getMemberRole(row.project_id, attUser.id);
+        if (!member) return sendJson(res, 403, { error: 'Sem acesso a este anexo.' });
+        found = item;
+        break;
+      }
+    }
+    if (!found) return sendJson(res, 404, { error: 'Anexo não encontrado.' });
+    const filePath = path.join(ATTACHMENTS_DIR, path.basename(found.storedName));
+    if (!fs.existsSync(filePath)) return sendJson(res, 404, { error: 'Ficheiro não encontrado no servidor.' });
+    const safeMime = String(found.mimeType || 'application/octet-stream');
+    const inlineSafe = /^(image\/(png|jpeg|jpg|webp|gif)|application\/pdf|text\/plain|text\/csv|application\/json)$/i.test(safeMime);
+    const dispName = String(found.name || 'anexo').replace(/["\r\n]/g, '');
+    res.writeHead(200, {
+      'Content-Type': inlineSafe ? safeMime : 'application/octet-stream',
+      'Content-Disposition': `${inlineSafe ? 'inline' : 'attachment'}; filename="${dispName}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=3600',
+    });
+    fs.createReadStream(filePath).pipe(res);
+    return;
+  }
+
   const authUser = getAuthenticatedUser(db, req);
   if (!authUser) {
     return sendJson(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+  }
+
+  // --- ACTIVE SESSIONS ---
+  if (method === 'GET' && pathname === '/api/auth/sessions') {
+    return sendJson(res, 200, { sessions: listUserSessions(db, authUser.id, authUser.currentSessionId) });
+  }
+
+  const sessionDelMatch = pathname.match(/^\/api\/auth\/sessions\/([^/]+)$/);
+  if (sessionDelMatch && method === 'DELETE') {
+    const sessId = sessionDelMatch[1];
+    const revoked = revokeUserSession(db, authUser.id, sessId);
+    if (!revoked) return sendJson(res, 404, { error: 'Sessão não encontrada.' });
+    const revokedCurrent = sessId === authUser.currentSessionId;
+    return sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        revokedCurrent,
+        sessions: listUserSessions(db, authUser.id, revokedCurrent ? null : authUser.currentSessionId),
+      },
+      revokedCurrent ? { 'Set-Cookie': getClearSessionCookieHeader(req) } : {}
+    );
+  }
+
+  // --- NOTIFICATIONS ---
+  if (method === 'GET' && pathname === '/api/notifications') {
+    const notifications = db
+      .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 60')
+      .all(authUser.id)
+      .map((n) => ({
+        id: n.id,
+        userId: n.user_id,
+        actorId: n.actor_id || null,
+        projectId: n.project_id || null,
+        issueId: n.issue_id || null,
+        kind: n.kind || 'mention',
+        title: n.title,
+        body: n.body || '',
+        readAt: n.read_at || null,
+        createdAt: n.created_at,
+      }));
+    return sendJson(res, 200, { notifications });
+  }
+
+  if (method === 'POST' && pathname === '/api/notifications/read') {
+    const body = await readJsonBody(req);
+    const nowIso = new Date().toISOString();
+    if (body.all) {
+      db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(nowIso, authUser.id);
+    } else if (Array.isArray(body.ids) && body.ids.length > 0) {
+      const ph = body.ids.map(() => '?').join(',');
+      db.prepare(`UPDATE notifications SET read_at = ? WHERE user_id = ? AND id IN (${ph}) AND read_at IS NULL`).run(
+        nowIso,
+        authUser.id,
+        ...body.ids
+      );
+    }
+    const notifications = db
+      .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 60')
+      .all(authUser.id)
+      .map((n) => ({
+        id: n.id,
+        userId: n.user_id,
+        actorId: n.actor_id || null,
+        projectId: n.project_id || null,
+        issueId: n.issue_id || null,
+        kind: n.kind || 'mention',
+        title: n.title,
+        body: n.body || '',
+        readAt: n.read_at || null,
+        createdAt: n.created_at,
+      }));
+    return sendJson(res, 200, { ok: true, notifications });
+  }
+
+  // --- SAVED JQL VIEWS ---
+  if (method === 'POST' && pathname === '/api/saved-views') {
+    const body = await readJsonBody(req);
+    const name = String(body.name || '').trim().slice(0, 60);
+    const jql = String(body.jql || '').trim();
+    const viewMode = String(body.viewMode || 'board');
+    const projectId = body.projectId || null;
+    if (!name || !jql) {
+      return sendJson(res, 400, { error: 'Nome e expressão JQL são obrigatórios.' });
+    }
+    if (projectId && !getMemberRole(projectId, authUser.id)) {
+      return sendJson(res, 403, { error: 'Sem acesso ao projeto selecionado.' });
+    }
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO saved_views (id, user_id, project_id, name, jql, view_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, authUser.id, projectId, name, jql, viewMode, createdAt);
+    return sendJson(res, 201, {
+      savedView: { id, userId: authUser.id, projectId, name, jql, viewMode, createdAt },
+    });
+  }
+
+  const savedViewMatch = pathname.match(/^\/api\/saved-views\/([^/]+)$/);
+  if (savedViewMatch && method === 'DELETE') {
+    const id = savedViewMatch[1];
+    const del = db.prepare('DELETE FROM saved_views WHERE id = ? AND user_id = ?').run(id, authUser.id);
+    if (!del.changes) return sendJson(res, 404, { error: 'Vista guardada não encontrada.' });
+    return sendJson(res, 200, { deletedId: id });
   }
 
   if (method === 'PATCH' && pathname === '/api/auth/preferences') {
@@ -959,6 +1368,9 @@ async function handleApi(req, res, pathname) {
         });
       }
       db.exec('COMMIT');
+      for (const dp of directProjects) {
+        broadcastProjectSync(dp.id, authUser.id, 'group_deleted');
+      }
       return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1116,7 +1528,12 @@ async function handleApi(req, res, pathname) {
         )
         .get(id, authUser.id)
     );
-    return sendJson(res, 200, { project });
+    return sendJson(res, 200, {
+      project: (() => {
+        broadcastProjectSync(id, authUser.id, 'project_updated');
+        return project;
+      })(),
+    });
   }
 
   if (projectMatch && method === 'DELETE') {
@@ -1181,6 +1598,18 @@ async function handleApi(req, res, pathname) {
       changes: [{ field: 'Convite', from: '—', to: `${inviteeEmail} (${role})` }],
     });
 
+    if (existingUser) {
+      const proj = db.prepare('SELECT key, name FROM projects WHERE id = ?').get(projectId);
+      pushNotification({
+        userId: existingUser.id,
+        actorId: authUser.id,
+        projectId,
+        kind: 'invite',
+        title: `Convite para ${proj?.key || ''} · ${proj?.name || 'Projeto'}`,
+        body: `${authUser.name} convidou-te com o papel de ${role}.`,
+      });
+    }
+
     return sendJson(res, 201, getBootstrapDataForUser(authUser.id, authUser.email));
   }
 
@@ -1217,6 +1646,7 @@ async function handleApi(req, res, pathname) {
         changes: [{ field: 'Papel', from: 'Convidado', to: inv.role }],
       });
       db.exec('COMMIT');
+      broadcastProjectSync(inv.project_id, authUser.id, 'member_joined');
       return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1278,6 +1708,7 @@ async function handleApi(req, res, pathname) {
         changes: [{ field: 'Papel', from: 'Convidado', to: inv.role }],
       });
       db.exec('COMMIT');
+      broadcastProjectSync(inv.project_id, authUser.id, 'member_joined');
       return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1391,9 +1822,14 @@ async function handleApi(req, res, pathname) {
     try {
       if (body.action === 'delete') {
         const del = db.prepare('DELETE FROM issues WHERE id = ?');
+        const affectedProjects = new Set();
         for (const id of ids) {
-          const row = db.prepare('SELECT project_id, key, title FROM issues WHERE id = ?').get(id);
+          const row = db.prepare('SELECT project_id, key, title, attachments_json FROM issues WHERE id = ?').get(id);
           if (row) {
+            affectedProjects.add(row.project_id);
+            try {
+              removeStoredAttachments(JSON.parse(row.attachments_json || '[]'));
+            } catch {}
             recordProjectAudit({
               projectId: row.project_id,
               actorUser: authUser,
@@ -1408,6 +1844,9 @@ async function handleApi(req, res, pathname) {
           del.run(id);
         }
         db.exec('COMMIT');
+        for (const pid of affectedProjects) {
+          broadcastProjectSync(pid, authUser.id, 'issues_deleted');
+        }
         return sendJson(res, 200, { deletedIds: ids });
       }
 
@@ -1527,6 +1966,24 @@ async function handleApi(req, res, pathname) {
       db.exec('COMMIT');
 
       const issue = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(id));
+      if (issue.assigneeId && issue.assigneeId !== authUser.id) {
+        pushNotification({
+          userId: issue.assigneeId,
+          actorId: authUser.id,
+          projectId: project.id,
+          issueId: issue.id,
+          kind: 'assigned',
+          title: `${authUser.name} atribuiu-te ${issue.key}`,
+          body: issue.title,
+        });
+      }
+      dispatchProjectWebhooks(
+        project,
+        'issue.created',
+        `Nova tarefa [${issue.key}] "${issue.title}" criada por ${authUser.name}`,
+        { issueKey: issue.key, status: issue.status, priority: issue.priority }
+      );
+      broadcastProjectSync(project.id, authUser.id, 'issue_created');
       return sendJson(res, 201, { issue, activity: act, auditLog, nextNumber: keyNumber + 1 });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1534,10 +1991,141 @@ async function handleApi(req, res, pathname) {
     }
   }
 
+  // Real File & Validated Link Attachments
+  const issueAttMatch = pathname.match(/^\/api\/issues\/([^/]+)\/attachments$/);
+  if (issueAttMatch && method === 'POST') {
+    const issueId = issueAttMatch[1];
+    const row = db.prepare('SELECT * FROM issues WHERE id = ?').get(issueId);
+    if (!row) return sendJson(res, 404, { error: 'Tarefa não encontrada.' });
+    const member = getMemberRole(row.project_id, authUser.id);
+    if (!canEditContent(member)) {
+      return sendJson(res, 403, { error: 'Apenas leitura: não tens permissão para anexar ficheiros.' });
+    }
+
+    const projectRow = db.prepare('SELECT * FROM projects WHERE id = ?').get(row.project_id);
+    let workflowConfig = DEFAULT_WORKFLOW_CONFIG;
+    try {
+      if (projectRow?.workflow_json) workflowConfig = { ...DEFAULT_WORKFLOW_CONFIG, ...JSON.parse(projectRow.workflow_json) };
+    } catch {}
+    if (workflowConfig.lockDoneIssues && row.status === 'done') {
+      throw new HttpError(409, `A tarefa ${row.key} está Concluída e bloqueada pelo workflow do projeto.`);
+    }
+
+    const body = await readJsonBody(req);
+    const attId = crypto.randomUUID();
+    const nowIso = new Date().toISOString();
+    let attachment = null;
+
+    if (body.dataBase64) {
+      const cleanB64 = String(body.dataBase64).includes(',') ? String(body.dataBase64).split(',')[1] : String(body.dataBase64);
+      const buffer = Buffer.from(cleanB64, 'base64');
+      if (buffer.length === 0) return sendJson(res, 400, { error: 'Ficheiro vazio ou inválido.' });
+      if (buffer.length > 4 * 1024 * 1024) {
+        return sendJson(res, 413, { error: 'Tamanho máximo permitido por ficheiro é 4 MB.' });
+      }
+      const origName = path.basename(String(body.name || 'ficheiro').trim() || 'ficheiro').slice(0, 120);
+      const safeName = origName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const storedName = `${attId}-${safeName}`;
+      fs.writeFileSync(path.join(ATTACHMENTS_DIR, storedName), buffer);
+      attachment = {
+        id: attId,
+        name: origName,
+        kind: 'file',
+        mimeType: String(body.mimeType || 'application/octet-stream'),
+        sizeBytes: buffer.length,
+        sizeLabel: formatBytesLabel(buffer.length),
+        url: `/api/attachments/${attId}`,
+        storedName,
+        uploadedAt: nowIso,
+      };
+    } else {
+      const safeUrl = isSafeWebhookUrl(body.url);
+      if (!safeUrl) {
+        return sendJson(res, 400, { error: 'Indica um URL válido com http:// ou https://.' });
+      }
+      const name = String(body.name || safeUrl).trim().slice(0, 120);
+      const lower = safeUrl.toLowerCase();
+      const kind = lower.includes('figma.com')
+        ? 'figma'
+        : lower.includes('loom.com')
+        ? 'loom'
+        : lower.includes('github.com') || lower.includes('gitlab.com')
+        ? 'git'
+        : lower.includes('confluence')
+        ? 'confluence'
+        : 'link';
+      attachment = {
+        id: attId,
+        name,
+        kind,
+        sizeLabel: 'Link Externo',
+        url: safeUrl,
+        uploadedAt: nowIso,
+      };
+    }
+
+    const existingAtts = JSON.parse(row.attachments_json || '[]');
+    const nextAtts = [...existingAtts, attachment];
+    db.prepare('UPDATE issues SET attachments_json = ?, updated_at = ? WHERE id = ?').run(
+      JSON.stringify(nextAtts),
+      nowIso,
+      issueId
+    );
+    const activity = addSystemActivity(issueId, authUser.id, `Adicionou o anexo "${attachment.name}"`);
+    const auditLog = recordProjectAudit({
+      projectId: row.project_id,
+      actorUser: authUser,
+      entityType: 'issue',
+      entityId: issueId,
+      entityLabel: row.key,
+      action: 'updated',
+      summary: `Anexou "${attachment.name}" em ${row.key}`,
+      changes: [{ field: 'Anexos', from: existingAtts.length, to: nextAtts.length }],
+    });
+    const issue = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(issueId));
+    broadcastProjectSync(row.project_id, authUser.id, 'attachment_added');
+    return sendJson(res, 201, { issue, attachment, activity, auditLog });
+  }
+
+  const issueAttDelMatch = pathname.match(/^\/api\/issues\/([^/]+)\/attachments\/([^/]+)$/);
+  if (issueAttDelMatch && method === 'DELETE') {
+    const [, issueId, attId] = issueAttDelMatch;
+    const row = db.prepare('SELECT * FROM issues WHERE id = ?').get(issueId);
+    if (!row) return sendJson(res, 404, { error: 'Tarefa não encontrada.' });
+    const member = getMemberRole(row.project_id, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    const existingAtts = JSON.parse(row.attachments_json || '[]');
+    const target = existingAtts.find((a) => a.id === attId);
+    if (!target) return sendJson(res, 404, { error: 'Anexo não encontrado.' });
+    removeStoredAttachments([target]);
+    const nextAtts = existingAtts.filter((a) => a.id !== attId);
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE issues SET attachments_json = ?, updated_at = ? WHERE id = ?').run(
+      JSON.stringify(nextAtts),
+      nowIso,
+      issueId
+    );
+    const activity = addSystemActivity(issueId, authUser.id, `Removeu o anexo "${target.name}"`);
+    const auditLog = recordProjectAudit({
+      projectId: row.project_id,
+      actorUser: authUser,
+      entityType: 'issue',
+      entityId: issueId,
+      entityLabel: row.key,
+      action: 'updated',
+      summary: `Removeu anexo "${target.name}" de ${row.key}`,
+      changes: [{ field: 'Anexos', from: existingAtts.length, to: nextAtts.length }],
+    });
+    const issue = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(issueId));
+    broadcastProjectSync(row.project_id, authUser.id, 'attachment_removed');
+    return sendJson(res, 200, { issue, activity, auditLog });
+  }
+
   const issueActMatch = pathname.match(/^\/api\/issues\/([^/]+)\/activities$/);
   if (issueActMatch && method === 'POST') {
     const issueId = issueActMatch[1];
-    const row = db.prepare('SELECT id, project_id, key FROM issues WHERE id = ?').get(issueId);
+    const row = db.prepare('SELECT id, project_id, key, title, assignee_id FROM issues WHERE id = ?').get(issueId);
     if (!row) return sendJson(res, 404, { error: 'Tarefa não encontrada.' });
     const member = getMemberRole(row.project_id, authUser.id);
     if (!member) return sendJson(res, 403, { error: 'Sem acesso a este projeto.' });
@@ -1559,6 +2147,30 @@ async function handleApi(req, res, pathname) {
     );
     db.prepare('UPDATE issues SET updated_at = ? WHERE id = ?').run(act.createdAt, issueId);
 
+    const mentionedIds = extractMentionedUserIds(row.project_id, content);
+    for (const uid of mentionedIds) {
+      pushNotification({
+        userId: uid,
+        actorId: authUser.id,
+        projectId: row.project_id,
+        issueId,
+        kind: 'mention',
+        title: `${authUser.name} mencionou-te em ${row.key}`,
+        body: content.slice(0, 140),
+      });
+    }
+    if (row.assignee_id && row.assignee_id !== authUser.id && !mentionedIds.includes(row.assignee_id)) {
+      pushNotification({
+        userId: row.assignee_id,
+        actorId: authUser.id,
+        projectId: row.project_id,
+        issueId,
+        kind: 'comment',
+        title: `Novo comentário em ${row.key}`,
+        body: `${authUser.name}: "${content.slice(0, 110)}"`,
+      });
+    }
+
     const auditLog = recordProjectAudit({
       projectId: row.project_id,
       actorUser: authUser,
@@ -1570,6 +2182,7 @@ async function handleApi(req, res, pathname) {
       changes: [],
     });
 
+    broadcastProjectSync(row.project_id, authUser.id, 'comment_added');
     return sendJson(res, 201, { activity: act, auditLog });
   }
 
@@ -1589,12 +2202,15 @@ async function handleApi(req, res, pathname) {
 
   if (issueMatch && method === 'DELETE') {
     const id = issueMatch[1];
-    const existing = db.prepare('SELECT project_id, key, title FROM issues WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT project_id, key, title, attachments_json FROM issues WHERE id = ?').get(id);
     if (!existing) return sendJson(res, 404, { error: 'Tarefa não encontrada.' });
     const member = getMemberRole(existing.project_id, authUser.id);
     if (!canEditContent(member)) {
       return sendJson(res, 403, { error: 'Apenas leitura: não tens permissão para eliminar tarefas.' });
     }
+    try {
+      removeStoredAttachments(JSON.parse(existing.attachments_json || '[]'));
+    } catch {}
     const auditLog = recordProjectAudit({
       projectId: existing.project_id,
       actorUser: authUser,
@@ -1606,6 +2222,7 @@ async function handleApi(req, res, pathname) {
       changes: [{ field: 'Tarefa', from: existing.key, to: 'Eliminada' }],
     });
     db.prepare('DELETE FROM issues WHERE id = ?').run(id);
+    broadcastProjectSync(existing.project_id, authUser.id, 'issue_deleted');
     return sendJson(res, 200, { deletedId: id, auditLog });
   }
 
@@ -1653,6 +2270,7 @@ async function handleApi(req, res, pathname) {
       });
 
       db.exec('COMMIT');
+      broadcastProjectSync(projectId, authUser.id, 'sprint_created');
       return sendJson(res, 201, { sprint, auditLog });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1717,6 +2335,7 @@ async function handleApi(req, res, pathname) {
       }
 
       db.exec('COMMIT');
+      broadcastProjectSync(current.project_id, authUser.id, 'sprint_updated');
       return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
     } catch (err) {
       db.exec('ROLLBACK');
@@ -2071,6 +2690,49 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 201, { label });
   }
 
+  // Test outgoing project webhook
+  const webhookTestMatch = pathname.match(/^\/api\/projects\/([^/]+)\/integrations\/test$/);
+  if (webhookTestMatch && method === 'POST') {
+    const projectId = webhookTestMatch[1];
+    const member = getMemberRole(projectId, authUser.id);
+    if (!canManageProject(member)) {
+      return sendJson(res, 403, { error: 'Apenas Administradores ou Proprietário podem testar webhooks.' });
+    }
+    const body = await readJsonBody(req);
+    const targetUrl = isSafeWebhookUrl(body.targetUrl);
+    if (!targetUrl) {
+      return sendJson(res, 400, { error: 'URL de webhook inválido. Usa http:// ou https://.' });
+    }
+    const proj = db.prepare('SELECT key, name FROM projects WHERE id = ?').get(projectId);
+    const payload = buildWebhookPayload(
+      { provider: body.provider || 'slack', targetUrl },
+      'webhook.test',
+      `⚡ Teste de integração Giro no projeto [${proj?.key || ''}] ${proj?.name || ''} por ${authUser.name}`,
+      { projectKey: proj?.key }
+    );
+    try {
+      const resp = await fetch(targetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Giro-Webhook/1.0' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return sendJson(res, 200, {
+        ok: resp.ok,
+        statusCode: resp.status,
+        message: resp.ok
+          ? `Webhook entregue com sucesso (HTTP ${resp.status}).`
+          : `O servidor remoto respondeu HTTP ${resp.status}.`,
+      });
+    } catch (err) {
+      return sendJson(res, 502, {
+        ok: false,
+        statusCode: 0,
+        error: `Falha ao contactar webhook: ${err?.message || 'Timeout ou rede indisponível'}`,
+      });
+    }
+  }
+
   return sendJson(res, 404, { error: 'Endpoint não encontrado.' });
 }
 
@@ -2117,9 +2779,11 @@ async function startServer() {
       res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
       fs.createReadStream(filePath).pipe(res);
     } catch (err) {
-      console.error('[Giro Server Error]', err);
+      if (!err?.statusCode || err.statusCode >= 500) {
+        console.error('[Giro Server Error]', err);
+      }
       if (!res.headersSent) {
-        sendJson(res, 500, { error: err?.message || 'Erro interno do servidor.' });
+        sendJson(res, err?.statusCode || 500, { error: err?.message || 'Erro interno do servidor.' });
       }
     }
   });
