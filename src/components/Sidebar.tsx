@@ -46,6 +46,7 @@ import {
   MailOutlineRounded,
   MoreHorizRounded,
   RefreshRounded,
+  SearchRounded,
   SettingsRounded,
   TimelineRounded,
   ViewKanbanRounded,
@@ -120,9 +121,10 @@ export function Sidebar({
   onLogout,
 }: SidebarProps) {
   const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const collapsed = isMobile ? false : collapsedProp;
-  const width = collapsed ? 68 : 268;
+  const width = collapsed ? 70 : 268;
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [groupMenu, setGroupMenu] = useState<{ el: HTMLElement; group: ProjectGroup } | null>(null);
@@ -161,6 +163,12 @@ export function Sidebar({
       icon: <ViewListRounded fontSize="small" />,
     },
     {
+      id: 'sprints',
+      label: 'Sprints & Ciclos',
+      shortcut: 'G S',
+      icon: <RefreshRounded fontSize="small" />,
+    },
+    {
       id: 'roadmap',
       label: 'Cronograma',
       shortcut: 'G R',
@@ -171,12 +179,6 @@ export function Sidebar({
       label: 'Calendário',
       shortcut: 'G C',
       icon: <CalendarMonthRounded fontSize="small" />,
-    },
-    {
-      id: 'sprints',
-      label: 'Sprints & Ciclos',
-      shortcut: 'G S',
-      icon: <RefreshRounded fontSize="small" />,
     },
     {
       id: 'reports',
@@ -201,6 +203,39 @@ export function Sidebar({
   const rootGroups = groups.filter((g) => !g.parentId);
   const ungroupedProjects = projects.filter((p) => !p.groupId);
 
+  const activeNavSx = (active: boolean) => ({
+    position: 'relative',
+    borderRadius: 2,
+    mb: 0.35,
+    minHeight: isMobile ? 42 : 35,
+    px: collapsed ? 1.25 : 1.35,
+    justifyContent: collapsed ? 'center' : 'flex-start',
+    border: `1px solid ${active ? alpha(theme.palette.primary.main, 0.28) : 'transparent'}`,
+    bgcolor: active ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.09) : 'transparent',
+    ...(active
+      ? {
+          '&::before': {
+            content: '""',
+            position: 'absolute',
+            left: 0,
+            top: '20%',
+            bottom: '20%',
+            width: 3,
+            borderRadius: '0 4px 4px 0',
+            bgcolor: 'primary.main',
+            boxShadow: `0 0 10px ${alpha(theme.palette.primary.main, 0.7)}`,
+          },
+        }
+      : {}),
+    '@media (hover: hover) and (pointer: fine)': {
+      '&:hover': {
+        bgcolor: active
+          ? alpha(theme.palette.primary.main, isDark ? 0.18 : 0.13)
+          : alpha(theme.palette.primary.main, 0.06),
+      },
+    },
+  });
+
   const renderProjectItem = (p: Project, depth: number) => {
     const active = scope.type === 'project' && scope.projectId === p.id;
     const count = issueCountsByProject[p.id] || 0;
@@ -215,26 +250,24 @@ export function Sidebar({
             onMobileClose?.();
           }}
           sx={{
-            borderRadius: 1.5,
-            mb: 0.3,
-            minHeight: 34,
-            pl: collapsed ? 1.5 : 1.5 + depth * 1.6,
-            pr: 1,
-            justifyContent: collapsed ? 'center' : 'flex-start',
+            ...activeNavSx(active),
+            minHeight: isMobile ? 42 : 34,
+            pl: collapsed ? 1.25 : 1.35 + depth * 1.4,
+            pr: 0.85,
             '&:hover .sidebar-item-actions': { opacity: 1 },
           }}
         >
-          <ListItemIcon sx={{ minWidth: collapsed ? 0 : 24 }}>
+          <ListItemIcon sx={{ minWidth: collapsed ? 0 : 26 }}>
             <Box
               sx={{
-                width: 18,
-                height: 18,
-                borderRadius: 1,
+                width: 20,
+                height: 20,
+                borderRadius: 1.25,
                 bgcolor: alpha(p.color, 0.16),
                 border: `1.5px solid ${p.color}`,
                 display: 'grid',
                 placeItems: 'center',
-                fontSize: '0.6rem',
+                fontSize: '0.58rem',
                 fontWeight: 800,
                 color: p.color,
                 fontFamily: '"JetBrains Mono", monospace',
@@ -251,7 +284,7 @@ export function Sidebar({
                   primary: {
                     noWrap: true,
                     sx: {
-                      fontSize: '0.79rem',
+                      fontSize: '0.8rem',
                       fontWeight: active ? 700 : 500,
                       color: active ? 'text.primary' : 'text.secondary',
                     },
@@ -268,10 +301,10 @@ export function Sidebar({
                       onOpenTeamModal(p);
                     }}
                     sx={{
-                      height: 17,
+                      height: 18,
                       fontSize: '0.62rem',
                       fontWeight: 700,
-                       mr: 0.4,
+                      mr: 0.4,
                       bgcolor: alpha(theme.palette.primary.main, 0.14),
                       color: 'primary.main',
                     }}
@@ -280,11 +313,11 @@ export function Sidebar({
               )}
               <Typography
                 variant="caption"
+                className="font-mono"
                 sx={{
-                  fontFamily: '"JetBrains Mono", monospace',
                   fontSize: '0.68rem',
                   color: 'text.secondary',
-                  mr: 0.3,
+                  mr: 0.35,
                 }}
               >
                 {count}
@@ -292,17 +325,18 @@ export function Sidebar({
               <IconButton
                 className="sidebar-item-actions"
                 size="small"
+                aria-label={`Opções de ${p.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   setProjectMenu({ el: e.currentTarget, project: p });
                 }}
                 sx={{
-                  opacity: 0,
-                  p: 0.3,
-                  transition: 'opacity 120ms ease',
+                  opacity: isMobile ? 0.72 : 0,
+                  p: 0.4,
+                  transition: 'opacity 140ms ease',
                 }}
               >
-                <MoreHorizRounded sx={{ fontSize: 15 }} />
+                <MoreHorizRounded sx={{ fontSize: 16 }} />
               </IconButton>
             </>
           )}
@@ -328,20 +362,19 @@ export function Sidebar({
               onMobileClose?.();
             }}
             sx={{
-              borderRadius: 1.5,
-              mb: 0.3,
-              minHeight: 34,
-              pl: collapsed ? 1.5 : 1 + depth * 1.5,
-              pr: 1,
-              justifyContent: collapsed ? 'center' : 'flex-start',
+              ...activeNavSx(active),
+              minHeight: isMobile ? 42 : 34,
+              pl: collapsed ? 1.25 : 0.9 + depth * 1.4,
+              pr: 0.85,
               '&:hover .sidebar-item-actions': { opacity: 1 },
             }}
           >
             {!collapsed && (
               <IconButton
                 size="small"
+                aria-label={expanded ? `Recolher ${group.name}` : `Expandir ${group.name}`}
                 onClick={(e) => toggleGroupExpand(group.id, e)}
-                sx={{ p: 0.25, mr: 0.4, color: 'text.secondary' }}
+                sx={{ p: 0.35, mr: 0.35, color: 'text.secondary' }}
               >
                 {expanded ? (
                   <ExpandMoreRounded sx={{ fontSize: 16 }} />
@@ -350,7 +383,7 @@ export function Sidebar({
                 )}
               </IconButton>
             )}
-            <ListItemIcon sx={{ minWidth: collapsed ? 0 : 22 }}>
+            <ListItemIcon sx={{ minWidth: collapsed ? 0 : 24 }}>
               <FolderRounded sx={{ fontSize: 17, color: group.color }} />
             </ListItemIcon>
             {!collapsed && (
@@ -370,11 +403,11 @@ export function Sidebar({
                 />
                 <Typography
                   variant="caption"
+                  className="font-mono"
                   sx={{
-                    fontFamily: '"JetBrains Mono", monospace',
                     fontSize: '0.68rem',
                     color: 'text.secondary',
-                    mr: 0.3,
+                    mr: 0.35,
                   }}
                 >
                   {count}
@@ -382,17 +415,18 @@ export function Sidebar({
                 <IconButton
                   className="sidebar-item-actions"
                   size="small"
+                  aria-label={`Opções de ${group.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     setGroupMenu({ el: e.currentTarget, group });
                   }}
                   sx={{
-                    opacity: 0,
-                    p: 0.3,
-                    transition: 'opacity 120ms ease',
+                    opacity: isMobile ? 0.72 : 0,
+                    p: 0.4,
+                    transition: 'opacity 140ms ease',
                   }}
                 >
-                  <MoreHorizRounded sx={{ fontSize: 15 }} />
+                  <MoreHorizRounded sx={{ fontSize: 16 }} />
                 </IconButton>
               </>
             )}
@@ -400,7 +434,7 @@ export function Sidebar({
         </Tooltip>
 
         {!collapsed && (
-          <Collapse in={expanded} timeout="auto" unmountOnExit>
+          <Collapse in={expanded} timeout={180} unmountOnExit>
             {childGroups.map((cg) => renderGroupNode(cg, depth + 1))}
             {groupProjects.map((p) => renderProjectItem(p, depth + 1))}
           </Collapse>
@@ -418,16 +452,16 @@ export function Sidebar({
         flexDirection: 'column',
         bgcolor: 'background.paper',
         borderRight: isMobile ? 'none' : `1px solid ${theme.palette.divider}`,
-        transition: 'width 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+        transition: 'width 200ms var(--giro-ease-drawer)',
         overflowX: 'hidden',
         userSelect: 'none',
       }}
     >
-      {/* Workspace Brand Header */}
+      {/* Brand Header */}
       <Box
         sx={{
-          px: collapsed ? 1.5 : 2,
-          py: 1.5,
+          px: collapsed ? 1.25 : 2,
+          py: 1.4,
           display: 'flex',
           alignItems: 'center',
           justifyContent: collapsed ? 'center' : 'space-between',
@@ -435,28 +469,36 @@ export function Sidebar({
           minHeight: 58,
         }}
       >
-        <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
-          <GiroLogo size={26} />
+        <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0 }}>
+          <GiroLogo size={28} />
           {!collapsed && (
-            <Box>
-              <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.1, letterSpacing: '-0.03em' }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                <Typography
+                  variant="subtitle1"
+                  sx={{ fontWeight: 800, lineHeight: 1.05, letterSpacing: '-0.03em' }}
+                >
                   GIRO
                 </Typography>
                 <Chip
-                  label="AGILE SUITE"
+                  label="AGILE"
                   size="small"
                   sx={{
                     height: 17,
-                    fontSize: '0.6rem',
-                    fontWeight: 700,
+                    fontSize: '0.58rem',
+                    fontWeight: 800,
+                    letterSpacing: '0.06em',
                     bgcolor: alpha(theme.palette.primary.main, 0.14),
                     color: 'primary.main',
                   }}
                 />
               </Stack>
-              <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.67rem', display: 'block' }}>
-                Plataforma Ágil · Material UI
+              <Typography
+                variant="caption"
+                noWrap
+                sx={{ color: 'text.secondary', fontSize: '0.66rem', display: 'block' }}
+              >
+                Velocidade &amp; Controlo
               </Typography>
             </Box>
           )}
@@ -466,8 +508,9 @@ export function Sidebar({
           <Tooltip title={isMobile ? 'Fechar menu' : 'Recolher barra lateral ([)'}>
             <IconButton
               size="small"
+              aria-label={isMobile ? 'Fechar menu' : 'Recolher barra lateral'}
               onClick={isMobile ? onMobileClose : onToggleCollapse}
-              sx={{ color: 'text.secondary' }}
+              sx={{ color: 'text.secondary', width: 32, height: 32 }}
             >
               {isMobile ? <CloseRounded fontSize="small" /> : <ChevronLeftRounded fontSize="small" />}
             </IconButton>
@@ -475,32 +518,50 @@ export function Sidebar({
         )}
       </Box>
 
-      {/* Primary CTA + Quick Search */}
+      {/* Primary Action Strip */}
       <Box sx={{ p: collapsed ? 1 : 1.5 }}>
         {collapsed ? (
-          <Stack spacing={1} sx={{ alignItems: "center" }}>
+          <Stack spacing={1} sx={{ alignItems: 'center' }}>
             <Tooltip title="Expandir barra lateral ([)" placement="right">
-              <IconButton size="small" onClick={onToggleCollapse}>
+              <IconButton size="small" onClick={onToggleCollapse} aria-label="Expandir barra lateral">
                 <ChevronRightRounded fontSize="small" />
               </IconButton>
             </Tooltip>
             <Tooltip title="Novo Item (C)" placement="right">
               <IconButton
                 onClick={onOpenCreateIssue}
+                aria-label="Criar novo item"
                 sx={{
-                  background: 'linear-gradient(135deg, #007CFF 0%, #0055CC 100%)',
+                  width: 38,
+                  height: 38,
+                  background: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
                   color: '#FFFFFF',
-                  '&:hover': { opacity: 0.92 },
+                  boxShadow: `0 6px 16px -4px ${alpha('#007CFF', 0.55)}`,
+                  '&:hover': { filter: 'brightness(1.08)' },
                 }}
               >
                 <AddRounded fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Paleta de Comandos (Ctrl+K)" placement="right">
+              <IconButton
+                size="small"
+                onClick={onOpenCommandPalette}
+                aria-label="Paleta de Comandos"
+                sx={{
+                  width: 36,
+                  height: 36,
+                  border: `1px solid ${theme.palette.divider}`,
+                  color: 'text.secondary',
+                }}
+              >
+                <SearchRounded fontSize="small" />
               </IconButton>
             </Tooltip>
           </Stack>
         ) : (
           <Stack direction="row" spacing={1}>
             <Button
-              fullWidth
               variant="contained"
               startIcon={<AddRounded />}
               onClick={() => {
@@ -508,28 +569,40 @@ export function Sidebar({
                 onMobileClose?.();
               }}
               sx={{
-                py: 0.85,
+                flex: 1,
+                minWidth: 0,
+                minHeight: isMobile ? 42 : 38,
                 justifyContent: 'space-between',
                 px: 1.5,
+                whiteSpace: 'nowrap',
               }}
             >
               <span>Novo Item</span>
-              <span className="kbd-chip" style={{ background: 'rgba(255,255,255,0.18)', color: '#fff', border: 'none' }}>
+              <span
+                className="kbd-chip"
+                style={{ background: 'rgba(255,255,255,0.2)', color: '#FFFFFF' }}
+              >
                 C
               </span>
             </Button>
             <Tooltip title="Paleta de Comandos (Ctrl+K)">
               <Button
                 variant="outlined"
+                aria-label="Abrir paleta de comandos"
                 onClick={() => {
                   onOpenCommandPalette();
                   onMobileClose?.();
                 }}
                 sx={{
-                  minWidth: 42,
-                  px: 1,
+                  minWidth: 48,
+                  px: 1.25,
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                  minHeight: isMobile ? 42 : 38,
                   borderColor: theme.palette.divider,
                   color: 'text.secondary',
+                  fontFamily: '"JetBrains Mono", monospace',
+                  fontSize: '0.72rem',
                 }}
               >
                 ⌘K
@@ -541,25 +614,40 @@ export function Sidebar({
 
       {/* Scrollable Navigation + Hierarchy */}
       <Box sx={{ flex: 1, overflowY: 'auto', px: 1 }}>
-        {/* Views Navigation */}
+        {!collapsed && (
+          <Typography
+            variant="caption"
+            sx={{
+              px: 1.25,
+              pb: 0.5,
+              display: 'block',
+              fontWeight: 700,
+              letterSpacing: '0.08em',
+              textTransform: 'uppercase',
+              color: 'text.secondary',
+              fontSize: '0.64rem',
+            }}
+          >
+            Vistas
+          </Typography>
+        )}
+
         <List sx={{ py: 0.2 }}>
           {navItems.map((item) => {
             const active = view === item.id;
             return (
-              <Tooltip key={item.id} title={collapsed ? `${item.label} (${item.shortcut})` : ''} placement="right">
+              <Tooltip
+                key={item.id}
+                title={collapsed ? `${item.label} (${item.shortcut})` : ''}
+                placement="right"
+              >
                 <ListItemButton
                   selected={active}
                   onClick={() => {
                     onViewChange(item.id);
                     onMobileClose?.();
                   }}
-                  sx={{
-                    borderRadius: 1.5,
-                    mb: 0.25,
-                    minHeight: 34,
-                    px: collapsed ? 1.5 : 1.5,
-                    justifyContent: collapsed ? 'center' : 'flex-start',
-                  }}
+                  sx={activeNavSx(active)}
                 >
                   <ListItemIcon
                     sx={{
@@ -567,7 +655,7 @@ export function Sidebar({
                       color: active ? 'primary.main' : 'text.secondary',
                     }}
                   >
-                    {item.badge ? (
+                    {collapsed && item.badge ? (
                       <Badge badgeContent={item.badge} color="primary" max={99}>
                         {item.icon}
                       </Badge>
@@ -604,11 +692,11 @@ export function Sidebar({
                       ) : (
                         <Typography
                           variant="caption"
+                          className="font-mono"
                           sx={{
-                            fontFamily: '"JetBrains Mono", monospace',
-                            fontSize: '0.64rem',
+                            fontSize: '0.63rem',
                             color: 'text.secondary',
-                            opacity: 0.7,
+                            opacity: 0.65,
                           }}
                         >
                           {item.shortcut}
@@ -622,49 +710,50 @@ export function Sidebar({
           })}
         </List>
 
-        <Divider sx={{ my: 1 }} />
+        <Divider sx={{ my: 1.15 }} />
 
-        {/* Groups & Projects Tree Header */}
         {!collapsed && (
           <Stack
             direction="row"
-            sx={{ justifyContent: "space-between", alignItems: "center", px: 1, py: 0.5 }}
+            sx={{ justifyContent: 'space-between', alignItems: 'center', px: 1.25, py: 0.5 }}
           >
             <Typography
               variant="caption"
               sx={{
                 fontWeight: 700,
-                letterSpacing: '0.07em',
+                letterSpacing: '0.08em',
                 textTransform: 'uppercase',
                 color: 'text.secondary',
-                fontSize: '0.66rem',
+                fontSize: '0.64rem',
               }}
             >
-              Espaços & Projetos
+              Espaços &amp; Projetos
             </Typography>
             <Stack direction="row" spacing={0.25}>
               <Tooltip title="Novo Grupo / Pasta">
                 <IconButton
                   size="small"
+                  aria-label="Novo grupo"
                   onClick={() => {
                     onOpenGroupModal(null, null);
                     onMobileClose?.();
                   }}
-                  sx={{ p: 0.35, color: 'text.secondary' }}
+                  sx={{ p: 0.4, color: 'text.secondary' }}
                 >
-                  <CreateNewFolderRounded sx={{ fontSize: 15 }} />
+                  <CreateNewFolderRounded sx={{ fontSize: 16 }} />
                 </IconButton>
               </Tooltip>
               <Tooltip title="Novo Projeto (Scrum / Kanban / ITSM)">
                 <IconButton
                   size="small"
+                  aria-label="Novo projeto"
                   onClick={() => {
                     onOpenProjectModal(null, null);
                     onMobileClose?.();
                   }}
-                  sx={{ p: 0.35, color: 'text.secondary' }}
+                  sx={{ p: 0.4, color: 'text.secondary' }}
                 >
-                  <AddRounded sx={{ fontSize: 16 }} />
+                  <AddRounded sx={{ fontSize: 17 }} />
                 </IconButton>
               </Tooltip>
             </Stack>
@@ -672,7 +761,6 @@ export function Sidebar({
         )}
 
         <List sx={{ py: 0.5 }}>
-          {/* All Projects Option */}
           <Tooltip title={collapsed ? 'Todo o Espaço' : ''} placement="right">
             <ListItemButton
               selected={scope.type === 'all'}
@@ -680,13 +768,7 @@ export function Sidebar({
                 onScopeChange({ type: 'all' });
                 onMobileClose?.();
               }}
-              sx={{
-                borderRadius: 1.5,
-                mb: 0.4,
-                minHeight: 34,
-                px: 1.5,
-                justifyContent: collapsed ? 'center' : 'flex-start',
-              }}
+              sx={activeNavSx(scope.type === 'all')}
             >
               <ListItemIcon sx={{ minWidth: collapsed ? 0 : 28 }}>
                 <LayersRounded
@@ -711,8 +793,8 @@ export function Sidebar({
                   />
                   <Typography
                     variant="caption"
+                    className="font-mono"
                     sx={{
-                      fontFamily: '"JetBrains Mono", monospace',
                       fontSize: '0.68rem',
                       color: 'text.secondary',
                     }}
@@ -724,15 +806,12 @@ export function Sidebar({
             </ListItemButton>
           </Tooltip>
 
-          {/* Recursive Root Groups */}
           {rootGroups.map((g) => renderGroupNode(g, 0))}
-
-          {/* Ungrouped Projects */}
           {ungroupedProjects.map((p) => renderProjectItem(p, 0))}
         </List>
       </Box>
 
-      {/* Invitations Banner (when pending > 0) */}
+      {/* Invitations Banner */}
       {pendingInvitesCount > 0 && !collapsed && (
         <Box sx={{ px: 1.5, pb: 1 }}>
           <Button
@@ -750,7 +829,7 @@ export function Sidebar({
             }}
             sx={{
               justifyContent: 'flex-start',
-              py: 0.7,
+              minHeight: 38,
               px: 1.5,
               borderRadius: 2,
               borderColor: alpha(theme.palette.primary.main, 0.4),
@@ -764,7 +843,7 @@ export function Sidebar({
         </Box>
       )}
 
-      {/* Always-Available Guided Tour Button */}
+      {/* Tour Shortcut */}
       {!collapsed && (
         <Box sx={{ px: 1.5, pb: 1 }}>
           <Button
@@ -778,12 +857,12 @@ export function Sidebar({
             }}
             sx={{
               justifyContent: 'flex-start',
-              py: 0.6,
+              minHeight: 34,
               px: 1.4,
-              borderRadius: 1.8,
-              fontSize: '0.74rem',
+              borderRadius: 2,
+              fontSize: '0.73rem',
               fontWeight: 700,
-              borderColor: alpha(theme.palette.primary.main, 0.3),
+              borderColor: alpha(theme.palette.primary.main, 0.25),
               color: 'primary.main',
             }}
           >
@@ -792,35 +871,33 @@ export function Sidebar({
         </Box>
       )}
 
-      {/* Footer Controls + Current User */}
+      {/* Footer Utilities + User Profile Card */}
       <Box
         sx={{
           p: 1.25,
+          pb: isMobile ? 'calc(12px + env(safe-area-inset-bottom))' : 1.25,
           borderTop: `1px solid ${theme.palette.divider}`,
           display: 'flex',
           flexDirection: 'column',
           gap: 1,
+          bgcolor: alpha(theme.palette.background.default, isDark ? 0.35 : 0.45),
         }}
       >
         <Stack
           direction={collapsed ? 'column' : 'row'}
-          spacing={0.5} sx={{ justifyContent: "space-between", alignItems: "center" }}
+          spacing={0.5}
+          sx={{ justifyContent: 'space-between', alignItems: 'center' }}
         >
-          <Stack direction={collapsed ? 'column' : 'row'} spacing={0.25} sx={{ alignItems: "center" }}>
-            <Tooltip
-              title={
-                themeMode === 'dark'
-                  ? 'Mudar para Tema Claro'
-                  : 'Mudar para Tema Escuro'
-              }
-            >
-              <IconButton size="small" onClick={onToggleTheme} sx={{ color: 'text.secondary' }}>
+          <Stack direction={collapsed ? 'column' : 'row'} spacing={0.25} sx={{ alignItems: 'center' }}>
+            <Tooltip title={themeMode === 'dark' ? 'Tema Claro' : 'Tema Escuro'}>
+              <IconButton size="small" onClick={onToggleTheme} aria-label="Alternar tema" sx={{ color: 'text.secondary' }}>
                 {themeMode === 'dark' ? <LightModeRounded fontSize="small" /> : <DarkModeRounded fontSize="small" />}
               </IconButton>
             </Tooltip>
             <Tooltip title="Convites de Equipa">
               <IconButton
                 size="small"
+                aria-label="Convites de equipa"
                 onClick={() => {
                   onOpenInvites();
                   onMobileClose?.();
@@ -832,21 +909,10 @@ export function Sidebar({
                 </Badge>
               </IconButton>
             </Tooltip>
-            <Tooltip title="Tour Guiado da App">
-              <IconButton
-                size="small"
-                onClick={() => {
-                  onOpenTour();
-                  onMobileClose?.();
-                }}
-                sx={{ color: 'text.secondary' }}
-              >
-                <ExploreRounded fontSize="small" />
-              </IconButton>
-            </Tooltip>
             <Tooltip title="Atalhos de Teclado (?)">
               <IconButton
                 size="small"
+                aria-label="Atalhos de teclado"
                 onClick={() => {
                   onOpenShortcuts();
                   onMobileClose?.();
@@ -859,6 +925,7 @@ export function Sidebar({
             <Tooltip title="Definições e Governação (,)">
               <IconButton
                 size="small"
+                aria-label="Definições"
                 onClick={() => {
                   onOpenSettings();
                   onMobileClose?.();
@@ -871,28 +938,32 @@ export function Sidebar({
           </Stack>
 
           <Tooltip title="Terminar Sessão">
-            <IconButton size="small" onClick={onLogout} sx={{ color: 'text.secondary' }}>
+            <IconButton size="small" onClick={onLogout} aria-label="Terminar sessão" sx={{ color: 'text.secondary' }}>
               <LogoutRounded fontSize="small" />
             </IconButton>
           </Tooltip>
         </Stack>
 
-        <Stack
-          direction="row"
-          spacing={1}
-          sx={{ alignItems: "center",
-            px: collapsed ? 0 : 0.75,
-            py: 0.5,
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.1,
+            px: collapsed ? 0 : 1,
+            py: 0.75,
+            borderRadius: 2,
+            bgcolor: collapsed ? 'transparent' : alpha(theme.palette.background.paper, isDark ? 0.75 : 0.9),
+            border: collapsed ? 'none' : `1px solid ${theme.palette.divider}`,
             justifyContent: collapsed ? 'center' : 'flex-start',
           }}
         >
           <Avatar
             sx={{
-              width: 26,
-              height: 26,
+              width: 28,
+              height: 28,
               fontSize: '0.68rem',
-              fontWeight: 700,
-              bgcolor: currentUser.color,
+              fontWeight: 800,
+              bgcolor: currentUser.color || 'primary.main',
               color: '#FFFFFF',
             }}
           >
@@ -900,15 +971,15 @@ export function Sidebar({
           </Avatar>
           {!collapsed && (
             <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Typography variant="body2" noWrap sx={{ fontSize: '0.76rem', fontWeight: 700, lineHeight: 1.2 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: '0.78rem', fontWeight: 700, lineHeight: 1.2 }}>
                 {currentUser.name}
               </Typography>
-              <Typography variant="caption" noWrap sx={{ fontSize: '0.66rem', color: 'text.secondary', display: 'block' }}>
+              <Typography variant="caption" noWrap sx={{ fontSize: '0.67rem', color: 'text.secondary', display: 'block' }}>
                 {currentUser.roleTitle}
               </Typography>
             </Box>
           )}
-        </Stack>
+        </Box>
       </Box>
 
       {/* Group Context Menu */}
@@ -965,7 +1036,7 @@ export function Sidebar({
             setProjectMenu(null);
           }}
         >
-          <GroupAddRounded fontSize="small" sx={{ mr: 1 }} /> Equipa & Permissões
+          <GroupAddRounded fontSize="small" sx={{ mr: 1 }} /> Equipa &amp; Permissões
         </MenuItem>
         <MenuItem
           onClick={() => {
@@ -973,7 +1044,7 @@ export function Sidebar({
             setProjectMenu(null);
           }}
         >
-          <EditRounded fontSize="small" sx={{ mr: 1 }} /> Configurar Projeto & Workflow
+          <EditRounded fontSize="small" sx={{ mr: 1 }} /> Configurar Projeto &amp; Workflow
         </MenuItem>
         <Divider />
         <MenuItem
@@ -999,7 +1070,11 @@ export function Sidebar({
         ModalProps={{ keepMounted: true }}
         sx={{
           display: { xs: 'block', md: 'none' },
-          '& .MuiDrawer-paper': { width: 268, maxWidth: '85vw', boxSizing: 'border-box' },
+          '& .MuiDrawer-paper': {
+            width: 288,
+            maxWidth: '86vw',
+            boxSizing: 'border-box',
+          },
         }}
       >
         {drawerContent}

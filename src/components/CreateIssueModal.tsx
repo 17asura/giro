@@ -15,6 +15,7 @@ import {
   Stack,
   TextField,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { AutoAwesomeRounded } from '@mui/icons-material';
@@ -66,6 +67,7 @@ export function CreateIssueModal({
   onCreate,
 }: CreateIssueModalProps) {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<IssueStatus>(defaultStatus);
@@ -145,8 +147,14 @@ export function CreateIssueModal({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <form onSubmit={handleSubmit}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullScreen={isMobile}
+      fullWidth
+      maxWidth="sm"
+    >
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         <DialogTitle sx={{ pb: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Typography variant="h6" sx={{ fontSize: '1rem', fontWeight: 700 }}>
             Criar Novo Item / Ticket
@@ -392,11 +400,11 @@ export function CreateIssueModal({
           </Stack>
         </DialogContent>
 
-        <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button onClick={onClose} color="inherit">
+        <DialogActions sx={{ px: 3, py: 2, borderTop: `1px solid ${theme.palette.divider}` }}>
+          <Button onClick={onClose} color="inherit" sx={{ minHeight: 40 }}>
             Cancelar
           </Button>
-          <Button type="submit" variant="contained" disabled={submitting || !title.trim()}>
+          <Button type="submit" variant="contained" disabled={submitting || !title.trim()} sx={{ minHeight: 40 }}>
             {submitting ? 'A criar...' : 'Criar Item'}
           </Button>
         </DialogActions>

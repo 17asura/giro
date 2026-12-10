@@ -1,13 +1,36 @@
 @import "tailwindcss";
 
+:root {
+  --giro-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --giro-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --giro-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --giro-blue: #007CFF;
+  --giro-blue-soft: #38A3FF;
+  --giro-blue-deep: #0052CC;
+}
+
 @layer base {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
   .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(120, 120, 145, 0.35) transparent;
+    scrollbar-color: rgba(0, 124, 255, 0.28) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -16,17 +39,39 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: rgba(120, 120, 145, 0.35);
+    background-color: rgba(0, 124, 255, 0.28);
     border-radius: 9999px;
   }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(0, 124, 255, 0.48);
+  }
 }
+
+.kbd-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* ============================================================================
+   GPU-Accelerated Keyframes (transform, opacity, clip-path, filter only)
+   ============================================================================ */
 
 @keyframes floatSlow {
   0%, 100% {
     transform: translate3d(0, 0, 0) scale(1);
   }
   50% {
-    transform: translate3d(18px, -22px, 0) scale(1.06);
+    transform: translate3d(18px, -22px, 0) scale(1.05);
   }
 }
 
@@ -35,18 +80,97 @@
     transform: translate3d(0, 0, 0) scale(1);
   }
   50% {
-    transform: translate3d(-22px, 16px, 0) scale(0.95);
+    transform: translate3d(-20px, 16px, 0) scale(0.96);
   }
 }
 
 @keyframes cardPopIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.97);
+    transform: translate3d(0, 8px, 0) scale(0.975);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes viewSettleIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes authMorphToRegister {
+  0% {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0) scale(0.985);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes authMorphToLogin {
+  0% {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0) scale(0.985);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes authFieldCascade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.98);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes authBeamSweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+@keyframes authOrbitalSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes authPanelEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -61,34 +185,110 @@
 
 @keyframes pulseRing {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(255, 23, 68, 0.35);
+    box-shadow: 0 0 0 0 rgba(255, 59, 92, 0.36);
   }
   50% {
-    box-shadow: 0 0 0 6px rgba(255, 23, 68, 0);
+    box-shadow: 0 0 0 6px rgba(255, 59, 92, 0);
+  }
+}
+
+@keyframes clipRevealHorizontal {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
   }
 }
 
 .giro-float-1 {
-  animation: floatSlow 9s ease-in-out infinite;
+  animation: floatSlow 10s ease-in-out infinite;
+  will-change: transform;
 }
 
 .giro-float-2 {
-  animation: floatReverse 11s ease-in-out infinite;
+  animation: floatReverse 12s ease-in-out infinite;
+  will-change: transform;
+}
+
+.giro-orbital-spin {
+  animation: authOrbitalSpin 28s linear infinite;
+  will-change: transform;
+}
+
+.giro-auth-panel-enter {
+  animation: authPanelEnter 320ms var(--giro-ease-out) both;
+}
+
+.giro-auth-stage-register {
+  animation: authMorphToRegister 240ms var(--giro-ease-out) both;
+}
+
+.giro-auth-stage-login {
+  animation: authMorphToLogin 240ms var(--giro-ease-out) both;
+}
+
+.giro-auth-field-1 {
+  animation: authFieldCascade 220ms var(--giro-ease-out) 25ms both;
+}
+
+.giro-auth-field-2 {
+  animation: authFieldCascade 220ms var(--giro-ease-out) 65ms both;
+}
+
+.giro-auth-field-3 {
+  animation: authFieldCascade 220ms var(--giro-ease-out) 105ms both;
+}
+
+.giro-auth-beam {
+  position: relative;
+  overflow: hidden;
+}
+
+.giro-auth-beam::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: authBeamSweep 2.8s var(--giro-ease-in-out) infinite;
+  pointer-events: none;
+}
+
+.giro-clip-reveal {
+  animation: clipRevealHorizontal 280ms var(--giro-ease-out) both;
+}
+
+.motion-dynamic .giro-view-enter {
+  animation: viewSettleIn 190ms var(--giro-ease-out) both;
+}
+
+.motion-subtle .giro-view-enter {
+  animation: viewSettleIn 120ms ease-out both;
 }
 
 .motion-dynamic .giro-card-enter {
-  animation: cardPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cardPopIn 220ms var(--giro-ease-out) both;
 }
 
 .motion-subtle .giro-card-enter {
-  animation: cardPopIn 150ms ease-out both;
+  animation: cardPopIn 140ms ease-out both;
 }
 
-.motion-reduced .giro-card-enter,
-.motion-reduced .giro-float-1,
-.motion-reduced .giro-float-2 {
-  animation: none !important;
-  transition: none !important;
+.giro-interactive {
+  transition: transform 150ms var(--giro-ease-out), border-color 150ms ease, background-color 150ms ease, box-shadow 180ms ease;
+}
+
+.giro-interactive:active {
+  transform: scale(0.985);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .giro-interactive-lift:hover {
+    transform: translate3d(0, -2px, 0);
+  }
 }
 
 .giro-shimmer-bar {
@@ -98,4 +298,42 @@
 
 .giro-pulse-urgent {
   animation: pulseRing 2.2s ease-out infinite;
+}
+
+/* Motion preferences & Accessibility */
+.motion-reduced .giro-view-enter,
+.motion-reduced .giro-card-enter,
+.motion-reduced .giro-float-1,
+.motion-reduced .giro-float-2,
+.motion-reduced .giro-orbital-spin,
+.motion-reduced .giro-auth-panel-enter,
+.motion-reduced .giro-auth-stage-register,
+.motion-reduced .giro-auth-stage-login,
+.motion-reduced .giro-auth-field-1,
+.motion-reduced .giro-auth-field-2,
+.motion-reduced .giro-auth-field-3,
+.motion-reduced .giro-auth-beam::after,
+.motion-reduced .giro-clip-reveal,
+.motion-reduced .giro-pulse-urgent {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .giro-view-enter,
+  .giro-card-enter,
+  .giro-float-1,
+  .giro-float-2,
+  .giro-orbital-spin,
+  .giro-auth-panel-enter,
+  .giro-auth-stage-register,
+  .giro-auth-stage-login,
+  .giro-auth-field-1,
+  .giro-auth-field-2,
+  .giro-auth-field-3,
+  .giro-auth-beam::after,
+  .giro-clip-reveal {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
 }

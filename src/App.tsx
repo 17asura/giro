@@ -7,18 +7,25 @@ import {
   Box,
   CircularProgress,
   CssBaseline,
+  Drawer,
   Paper,
   Snackbar,
   ThemeProvider,
   Typography,
+  alpha,
   useMediaQuery,
 } from '@mui/material';
 import {
   BoltRounded,
+  CalendarMonthRounded,
+  HistoryRounded,
   InboxRounded,
   InsightsRounded,
+  MoreHorizRounded,
+  RefreshRounded,
   TimelineRounded,
   ViewKanbanRounded,
+  ViewListRounded,
 } from '@mui/icons-material';
 import { api } from './api';
 import type {
@@ -133,6 +140,7 @@ export function App() {
   const [swimlaneBy, setSwimlaneBy] = useState<SwimlaneMode>('none');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [mobileViewsOpen, setMobileViewsOpen] = useState(false);
 
   const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
   const [focusedIssueId, setFocusedIssueId] = useState<string | null>(null);
@@ -1012,7 +1020,7 @@ export function App() {
       <CssBaseline />
       <GiroGradientDefs />
 
-      <Box className={`motion-${preferences.motionLevel}`} sx={{ height: '100vh', width: '100vw', overflow: 'hidden' }}>
+      <Box className={`motion-${preferences.motionLevel}`} sx={{ height: '100dvh', width: '100%', overflow: 'hidden' }}>
         {authChecking ? (
           <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
             <CircularProgress color="primary" />
@@ -1022,6 +1030,13 @@ export function App() {
           </Box>
         ) : !currentUser ? (
           <AuthScreen
+            themeMode={preferences.themeMode}
+            onToggleTheme={() =>
+              setPreferences((p) => ({
+                ...p,
+                themeMode: p.themeMode === 'dark' ? 'light' : 'dark',
+              }))
+            }
             onAuthenticated={(user) => {
               loadWorkspace(user);
               notify(`Bem-vindo(a), ${user.name}!`, 'success');
@@ -1117,9 +1132,15 @@ export function App() {
                 onOpenMobileMenu={() => setMobileSidebarOpen(true)}
                 onOpenTeamModal={(p) => setTeamProject(p)}
                 onOpenTour={() => setTourOpen(true)}
+                onOpenCreateIssue={() => {
+                  setCreateDefaultStatus(view === 'triage' ? 'triage' : 'todo');
+                  setCreateOpen(true);
+                }}
+                onOpenCommandPalette={() => setPaletteOpen(true)}
+                canCreateIssue={canCreateIssue}
               />
 
-              <Box sx={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+              <Box sx={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                 {enrichedProjects.length === 0 ? (
                   <EmptyWorkspaceState
                     userName={currentUser.name}
@@ -1134,7 +1155,11 @@ export function App() {
                     onOpenInvites={() => setInvitesOpen(true)}
                   />
                 ) : (
-                  <>
+                  <Box
+                    key={view}
+                    className="giro-view-enter"
+                    sx={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}
+                  >
                     {view === 'board' && (
                       <BoardView
                         issues={filteredIssues}
@@ -1277,42 +1302,172 @@ export function App() {
                         }}
                       />
                     )}
-                  </>
+                  </Box>
                 )}
               </Box>
 
-              {/* Mobile Bottom Navigation */}
+              {/* Mobile Bottom Navigation + All Views Drawer */}
               {enrichedProjects.length > 0 && (
-                <Paper
-                  elevation={8}
-                  sx={{
-                    display: { xs: 'block', md: 'none' },
-                    borderTop: 1,
-                    borderColor: 'divider',
-                    flexShrink: 0,
-                  }}
-                >
-                  <BottomNavigation
-                    showLabels
-                    value={view}
-                    onChange={(_, v) => setView(v as ViewMode)}
-                    sx={{ height: 58, bgcolor: 'background.paper' }}
+                <>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      display: { xs: 'block', md: 'none' },
+                      borderTop: `1px solid ${muiTheme.palette.divider}`,
+                      bgcolor: alpha(muiTheme.palette.background.paper, 0.92),
+                      backdropFilter: 'blur(16px)',
+                      pb: 'env(safe-area-inset-bottom)',
+                      flexShrink: 0,
+                    }}
                   >
-                    <BottomNavigationAction value="board" label="Quadro" icon={<ViewKanbanRounded fontSize="small" />} />
-                    <BottomNavigationAction value="roadmap" label="Cronog." icon={<TimelineRounded fontSize="small" />} />
-                    <BottomNavigationAction
-                      value="triage"
-                      label="Triagem"
-                      icon={
-                        <Badge badgeContent={triageIssues.length} color="primary" max={99}>
-                          <InboxRounded fontSize="small" />
-                        </Badge>
+                    <BottomNavigation
+                      showLabels
+                      value={
+                        ['board', 'list', 'triage', 'sprints'].includes(view) ? view : 'more'
                       }
+                      onChange={(_, v) => {
+                        if (v === 'more') {
+                          setMobileViewsOpen(true);
+                        } else {
+                          setView(v as ViewMode);
+                        }
+                      }}
+                      sx={{
+                        height: 60,
+                        bgcolor: 'transparent',
+                        '& .MuiBottomNavigationAction-root': {
+                          minWidth: 0,
+                          px: 0.5,
+                          color: 'text.secondary',
+                          '&.Mui-selected': {
+                            color: 'primary.main',
+                          },
+                        },
+                        '& .MuiBottomNavigationAction-label': {
+                          fontSize: '0.67rem',
+                          fontWeight: 700,
+                          mt: 0.2,
+                        },
+                      }}
+                    >
+                      <BottomNavigationAction value="board" label="Quadro" icon={<ViewKanbanRounded fontSize="small" />} />
+                      <BottomNavigationAction value="list" label="Lista" icon={<ViewListRounded fontSize="small" />} />
+                      <BottomNavigationAction
+                        value="triage"
+                        label="Triagem"
+                        icon={
+                          <Badge badgeContent={triageIssues.length} color="primary" max={99}>
+                            <InboxRounded fontSize="small" />
+                          </Badge>
+                        }
+                      />
+                      <BottomNavigationAction value="sprints" label="Sprints" icon={<RefreshRounded fontSize="small" />} />
+                      <BottomNavigationAction value="more" label="Mais" icon={<MoreHorizRounded fontSize="small" />} />
+                    </BottomNavigation>
+                  </Paper>
+
+                  <Drawer
+                    anchor="bottom"
+                    open={mobileViewsOpen}
+                    onClose={() => setMobileViewsOpen(false)}
+                    sx={{ display: { xs: 'block', md: 'none' } }}
+                    slotProps={{
+                      paper: {
+                        sx: {
+                          borderRadius: '20px 20px 0 0',
+                          bgcolor: 'background.paper',
+                          p: 2,
+                          pb: 'calc(20px + env(safe-area-inset-bottom))',
+                          borderTop: `1px solid ${muiTheme.palette.divider}`,
+                        },
+                      },
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        width: 36,
+                        height: 4,
+                        borderRadius: 99,
+                        bgcolor: alpha(muiTheme.palette.text.primary, 0.2),
+                        mx: 'auto',
+                        mb: 1.75,
+                      }}
                     />
-                    <BottomNavigationAction value="reports" label="Relat." icon={<InsightsRounded fontSize="small" />} />
-                    <BottomNavigationAction value="operations" label="Operações" icon={<BoltRounded fontSize="small" />} />
-                  </BottomNavigation>
-                </Paper>
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        display: 'block',
+                        fontWeight: 800,
+                        letterSpacing: '0.07em',
+                        textTransform: 'uppercase',
+                        color: 'text.secondary',
+                        mb: 1.25,
+                      }}
+                    >
+                      Todas as Vistas
+                    </Typography>
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, 1fr)',
+                        gap: 1,
+                      }}
+                    >
+                      {[
+                        { id: 'board' as ViewMode, label: 'Quadro', icon: <ViewKanbanRounded fontSize="small" /> },
+                        { id: 'list' as ViewMode, label: 'Lista', icon: <ViewListRounded fontSize="small" /> },
+                        { id: 'triage' as ViewMode, label: 'Triagem', icon: <InboxRounded fontSize="small" /> },
+                        { id: 'sprints' as ViewMode, label: 'Sprints', icon: <RefreshRounded fontSize="small" /> },
+                        { id: 'roadmap' as ViewMode, label: 'Cronograma', icon: <TimelineRounded fontSize="small" /> },
+                        { id: 'calendar' as ViewMode, label: 'Calendário', icon: <CalendarMonthRounded fontSize="small" /> },
+                        { id: 'reports' as ViewMode, label: 'Relatórios', icon: <InsightsRounded fontSize="small" /> },
+                        { id: 'operations' as ViewMode, label: 'Operações', icon: <BoltRounded fontSize="small" /> },
+                        { id: 'history' as ViewMode, label: 'Histórico', icon: <HistoryRounded fontSize="small" /> },
+                      ].map((item) => {
+                        const active = view === item.id;
+                        return (
+                          <Box
+                            key={item.id}
+                            component="button"
+                            type="button"
+                            onClick={() => {
+                              setView(item.id);
+                              setMobileViewsOpen(false);
+                            }}
+                            sx={{
+                              p: 1.25,
+                              minHeight: 68,
+                              borderRadius: 2.5,
+                              cursor: 'pointer',
+                              fontFamily: 'inherit',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 0.6,
+                              border: `1px solid ${
+                                active ? muiTheme.palette.primary.main : muiTheme.palette.divider
+                              }`,
+                              bgcolor: active ? alpha(muiTheme.palette.primary.main, 0.14) : 'transparent',
+                              color: active ? 'primary.main' : 'text.primary',
+                              transition: 'transform 140ms var(--giro-ease-out), background-color 140ms ease',
+                              '&:active': { transform: 'scale(0.96)' },
+                              '&:focus-visible': {
+                                outline: `2px solid ${muiTheme.palette.primary.main}`,
+                                outlineOffset: 2,
+                              },
+                            }}
+                          >
+                            {item.icon}
+                            <Typography sx={{ fontSize: '0.73rem', fontWeight: 700 }} noWrap>
+                              {item.label}
+                            </Typography>
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                  </Drawer>
+                </>
               )}
             </Box>
 

@@ -13,6 +13,7 @@ import {
   Stack,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
@@ -83,6 +84,8 @@ export function ListView({
   onOpenCreate,
 }: ListViewProps) {
   const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [statusAnchor, setStatusAnchor] = useState<{ el: HTMLElement; issueId: string } | null>(null);
   const [priorityAnchor, setPriorityAnchor] = useState<{ el: HTMLElement; issueId: string } | null>(null);
@@ -189,20 +192,21 @@ export function ListView({
   };
 
   const groups = buildGroups();
-  const rowPy = density === 'compact' ? 0.65 : 1.05;
+  const rowPy = density === 'compact' ? 0.7 : 1.05;
 
   return (
-    <Box sx={{ p: { xs: 1.5, md: 3 }, pb: 10 }}>
+    <Box sx={{ p: { xs: 1.25, md: 2.5 }, pb: { xs: 12, md: 10 } }}>
       {issues.length === 0 ? (
         <Paper
+          variant="outlined"
           sx={{
-            p: 6,
+            p: { xs: 4, md: 6 },
             textAlign: 'center',
             borderRadius: 3,
-            bgcolor: alpha(theme.palette.text.primary, 0.015),
+            bgcolor: alpha(theme.palette.background.paper, 0.8),
           }}
         >
-          <Typography variant="h6" sx={{ mb: 0.75, fontWeight: 700 }}>
+          <Typography variant="h6" sx={{ mb: 0.75, fontWeight: 800 }}>
             Nenhum item encontrado
           </Typography>
           <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2.5 }}>
@@ -221,8 +225,9 @@ export function ListView({
             return (
               <Paper
                 key={grp.key}
+                variant="outlined"
                 sx={{
-                  borderRadius: 2.5,
+                  borderRadius: 3,
                   overflow: 'hidden',
                   bgcolor: 'background.paper',
                 }}
@@ -231,33 +236,37 @@ export function ListView({
                 <Stack
                   direction="row"
                   onClick={() => toggleGroup(grp.key)}
-                  sx={{ alignItems: "center", justifyContent: "space-between",
-                    px: 2,
-                    py: 1,
+                  sx={{
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    px: { xs: 1.5, md: 2 },
+                    py: 1.1,
                     cursor: 'pointer',
-                    bgcolor: alpha(theme.palette.text.primary, 0.025),
+                    bgcolor: alpha(theme.palette.background.default, isDark ? 0.35 : 0.45),
                     borderBottom: isCollapsed ? 'none' : `1px solid ${theme.palette.divider}`,
                     userSelect: 'none',
                   }}
                 >
-                  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
                     {isCollapsed ? (
                       <ChevronRightRounded sx={{ fontSize: 18, color: 'text.secondary' }} />
                     ) : (
                       <ExpandMoreRounded sx={{ fontSize: 18, color: 'text.secondary' }} />
                     )}
                     {grp.icon}
-                    <Typography variant="subtitle2" sx={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                    <Typography variant="subtitle2" noWrap sx={{ fontSize: '0.82rem', fontWeight: 800 }}>
                       {grp.label}
                     </Typography>
                     <Chip
                       label={grp.items.length}
                       size="small"
+                      className="font-mono"
                       sx={{
-                        height: 18,
+                        height: 19,
                         fontSize: '0.67rem',
-                        fontFamily: '"JetBrains Mono", monospace',
-                        fontWeight: 600,
+                        fontWeight: 700,
+                        bgcolor: alpha(theme.palette.primary.main, 0.12),
+                        color: 'primary.main',
                       }}
                     />
                   </Stack>
@@ -265,19 +274,20 @@ export function ListView({
                   {groupPoints > 0 && (
                     <Typography
                       variant="caption"
+                      className="font-mono"
                       sx={{
-                        fontFamily: '"JetBrains Mono", monospace',
                         fontSize: '0.69rem',
                         color: 'text.secondary',
+                        fontWeight: 600,
                       }}
                     >
-                      {groupPoints} story pts
+                      {groupPoints} pts
                     </Typography>
                   )}
                 </Stack>
 
                 {/* Group Rows */}
-                <Collapse in={!isCollapsed} timeout="auto" unmountOnExit>
+                <Collapse in={!isCollapsed} timeout={180} unmountOnExit>
                   <Stack divider={<Box sx={{ borderBottom: `1px solid ${theme.palette.divider}` }} />}>
                     {grp.items.map((issue) => {
                       const project = projects.find((p) => p.id === issue.projectId);
@@ -288,6 +298,152 @@ export function ListView({
                       const isFocused = focusedIssueId === issue.id;
                       const doneSub = issue.subtasks.filter((s) => s.completed).length;
 
+                      if (isMobile) {
+                        // Mobile Native 2-Tier Card Row
+                        return (
+                          <Box
+                            key={issue.id}
+                            onClick={() => {
+                              onFocusIssue(issue.id);
+                              onSelectIssue(issue.id);
+                            }}
+                            sx={{
+                              px: 1.5,
+                              py: 1.35,
+                              cursor: 'pointer',
+                              bgcolor:
+                                isActive || isFocused
+                                  ? alpha(theme.palette.primary.main, 0.1)
+                                  : isSelected
+                                  ? alpha(theme.palette.primary.main, 0.05)
+                                  : 'transparent',
+                              borderLeft:
+                                isActive || isFocused
+                                  ? `3px solid ${theme.palette.primary.main}`
+                                  : '3px solid transparent',
+                            }}
+                          >
+                            <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.75, gap: 1 }}>
+                              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+                                <Checkbox
+                                  size="small"
+                                  checked={isSelected}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleSelectId(issue.id);
+                                  }}
+                                  sx={{ p: 0.5 }}
+                                />
+                                <IconButton
+                                  size="small"
+                                  aria-label="Alterar prioridade"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPriorityAnchor({ el: e.currentTarget, issueId: issue.id });
+                                  }}
+                                  sx={{ width: 32, height: 32 }}
+                                >
+                                  <PriorityIcon priority={issue.priority} size={14} />
+                                </IconButton>
+                                <IconButton
+                                  size="small"
+                                  aria-label="Alterar estado"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setStatusAnchor({ el: e.currentTarget, issueId: issue.id });
+                                  }}
+                                  sx={{ width: 32, height: 32 }}
+                                >
+                                  <StatusIcon status={issue.status} size={15} />
+                                </IconButton>
+                                <TypeIcon type={issue.type} size={14} />
+                                <Typography className="font-mono" sx={{ fontSize: '0.73rem', fontWeight: 700, color: 'text.secondary' }}>
+                                  {issue.identifier}
+                                </Typography>
+                              </Stack>
+
+                              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexShrink: 0 }}>
+                                {issue.estimate !== null && (
+                                  <Chip
+                                    label={`${issue.estimate}p`}
+                                    size="small"
+                                    className="font-mono"
+                                    sx={{
+                                      height: 20,
+                                      fontSize: '0.66rem',
+                                      fontWeight: 700,
+                                      bgcolor: alpha(theme.palette.primary.main, 0.14),
+                                      color: 'primary.main',
+                                    }}
+                                  />
+                                )}
+                                {assignee ? (
+                                  <Avatar sx={{ width: 22, height: 22, fontSize: '0.6rem', fontWeight: 800, bgcolor: assignee.color }}>
+                                    {assignee.initials}
+                                  </Avatar>
+                                ) : (
+                                  <Box sx={{ width: 22, height: 22, borderRadius: '50%', border: `1px dashed ${theme.palette.divider}` }} />
+                                )}
+                              </Stack>
+                            </Stack>
+
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                fontWeight: 600,
+                                fontSize: '0.88rem',
+                                lineHeight: 1.38,
+                                pl: 0.75,
+                                color: issue.status === 'canceled' ? 'text.secondary' : 'text.primary',
+                                textDecoration: issue.status === 'canceled' ? 'line-through' : 'none',
+                              }}
+                            >
+                              {issue.title}
+                            </Typography>
+
+                            {(issueLabels.length > 0 || issue.subtasks.length > 0 || issue.dueDate || project) && (
+                              <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.6, mt: 0.85, pl: 0.75, alignItems: 'center' }}>
+                                {project && (
+                                  <Chip
+                                    label={project.key}
+                                    size="small"
+                                    className="font-mono"
+                                    sx={{ height: 18, fontSize: '0.63rem', bgcolor: alpha(project.color, 0.14), color: project.color }}
+                                  />
+                                )}
+                                {issue.subtasks.length > 0 && (
+                                  <Chip
+                                    icon={<CheckBoxOutlined sx={{ fontSize: '12px !important' }} />}
+                                    label={`${doneSub}/${issue.subtasks.length}`}
+                                    size="small"
+                                    className="font-mono"
+                                    sx={{ height: 18, fontSize: '0.64rem' }}
+                                  />
+                                )}
+                                {issue.dueDate && (
+                                  <Chip
+                                    icon={<CalendarTodayRounded sx={{ fontSize: '11px !important' }} />}
+                                    label={new Date(issue.dueDate).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' })}
+                                    size="small"
+                                    className="font-mono"
+                                    sx={{ height: 18, fontSize: '0.64rem' }}
+                                  />
+                                )}
+                                {issueLabels.slice(0, 2).map((l) => (
+                                  <Chip
+                                    key={l.id}
+                                    label={l.name}
+                                    size="small"
+                                    sx={{ height: 18, fontSize: '0.64rem', bgcolor: alpha(l.color, 0.12), color: l.color }}
+                                  />
+                                ))}
+                              </Stack>
+                            )}
+                          </Box>
+                        );
+                      }
+
+                      // Desktop Precision Row
                       return (
                         <Box
                           key={issue.id}
@@ -296,7 +452,7 @@ export function ListView({
                             onSelectIssue(issue.id);
                           }}
                           sx={{
-                            px: { xs: 1, md: 2 },
+                            px: 2,
                             py: rowPy,
                             display: 'flex',
                             alignItems: 'center',
@@ -313,8 +469,10 @@ export function ListView({
                                 ? `3px solid ${theme.palette.primary.main}`
                                 : '3px solid transparent',
                             transition: 'background-color 120ms ease',
-                            '&:hover': {
-                              bgcolor: alpha(theme.palette.primary.main, 0.05),
+                            '@media (hover: hover) and (pointer: fine)': {
+                              '&:hover': {
+                                bgcolor: alpha(theme.palette.primary.main, 0.05),
+                              },
                             },
                           }}
                         >
@@ -328,10 +486,10 @@ export function ListView({
                             sx={{ p: 0.4 }}
                           />
 
-                          {/* Quick Priority Button */}
                           <Tooltip title="Alterar prioridade">
                             <IconButton
                               size="small"
+                              aria-label="Alterar prioridade"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setPriorityAnchor({ el: e.currentTarget, issueId: issue.id });
@@ -342,24 +500,22 @@ export function ListView({
                             </IconButton>
                           </Tooltip>
 
-                          {/* Identifier */}
                           <Typography
+                            className="font-mono"
                             sx={{
-                              fontFamily: '"JetBrains Mono", monospace',
                               fontSize: '0.73rem',
-                              fontWeight: 600,
+                              fontWeight: 700,
                               color: 'text.secondary',
-                              minWidth: 66,
-                              display: { xs: 'none', sm: 'block' },
+                              minWidth: 68,
                             }}
                           >
                             {issue.identifier}
                           </Typography>
 
-                          {/* Quick Status Button */}
                           <Tooltip title="Alterar estado">
                             <IconButton
                               size="small"
+                              aria-label="Alterar estado"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setStatusAnchor({ el: e.currentTarget, issueId: issue.id });
@@ -370,31 +526,23 @@ export function ListView({
                             </IconButton>
                           </Tooltip>
 
-                          <TypeIcon type={issue.type} size={13} />
+                          <TypeIcon type={issue.type} size={14} />
 
-                          {/* Title */}
                           <Typography
                             variant="body2"
                             noWrap
                             sx={{
                               flex: 1,
-                              fontWeight: 500,
+                              fontWeight: 600,
                               fontSize: density === 'compact' ? '0.81rem' : '0.86rem',
-                              color:
-                                issue.status === 'canceled' ? 'text.secondary' : 'text.primary',
-                              textDecoration:
-                                issue.status === 'canceled' ? 'line-through' : 'none',
+                              color: issue.status === 'canceled' ? 'text.secondary' : 'text.primary',
+                              textDecoration: issue.status === 'canceled' ? 'line-through' : 'none',
                             }}
                           >
                             {issue.title}
                           </Typography>
 
-                          {/* Right Metadata Pills */}
-                          <Stack
-                            direction="row"
-                            spacing={1}
-                            sx={{ alignItems: "center", flexShrink: 0 }}
-                          >
+                          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
                             {issueLabels.slice(0, 2).map((l) => (
                               <Chip
                                 key={l.id}
@@ -416,11 +564,10 @@ export function ListView({
                               <Chip
                                 label={project.key}
                                 size="small"
+                                className="font-mono"
                                 sx={{
-                                  display: { xs: 'none', md: 'inline-flex' },
                                   height: 19,
                                   fontSize: '0.65rem',
-                                  fontFamily: '"JetBrains Mono", monospace',
                                   fontWeight: 700,
                                   bgcolor: alpha(project.color, 0.14),
                                   color: project.color,
@@ -432,22 +579,13 @@ export function ListView({
                               <Stack
                                 direction="row"
                                 spacing={0.3}
-                                sx={{ alignItems: "center",
-                                  display: { xs: 'none', sm: 'flex' },
-                                  color:
-                                    doneSub === issue.subtasks.length
-                                      ? 'success.main'
-                                      : 'text.secondary',
+                                sx={{
+                                  alignItems: 'center',
+                                  color: doneSub === issue.subtasks.length ? 'success.main' : 'text.secondary',
                                 }}
                               >
                                 <CheckBoxOutlined sx={{ fontSize: 13 }} />
-                                <Typography
-                                  sx={{
-                                    fontFamily: '"JetBrains Mono", monospace',
-                                    fontSize: '0.68rem',
-                                    fontWeight: 600,
-                                  }}
-                                >
+                                <Typography className="font-mono" sx={{ fontSize: '0.68rem', fontWeight: 600 }}>
                                   {doneSub}/{issue.subtasks.length}
                                 </Typography>
                               </Stack>
@@ -457,9 +595,9 @@ export function ListView({
                               <Chip
                                 label={`${issue.estimate}p`}
                                 size="small"
+                                className="font-mono"
                                 sx={{
                                   height: 19,
-                                  fontFamily: '"JetBrains Mono", monospace',
                                   fontSize: '0.66rem',
                                   fontWeight: 700,
                                   bgcolor: alpha(theme.palette.primary.main, 0.12),
@@ -469,16 +607,9 @@ export function ListView({
                             )}
 
                             {issue.dueDate && (
-                              <Stack
-                                direction="row"
-                                spacing={0.4}
-                                sx={{ alignItems: "center",
-                                  color: 'text.secondary',
-                                  display: { xs: 'none', md: 'flex' },
-                                }}
-                              >
+                              <Stack direction="row" spacing={0.4} sx={{ alignItems: 'center', color: 'text.secondary' }}>
                                 <CalendarTodayRounded sx={{ fontSize: 12 }} />
-                                <Typography sx={{ fontSize: '0.69rem' }}>
+                                <Typography className="font-mono" sx={{ fontSize: '0.69rem' }}>
                                   {new Date(issue.dueDate).toLocaleDateString('pt-PT', {
                                     day: '2-digit',
                                     month: 'short',
@@ -494,7 +625,7 @@ export function ListView({
                                     width: 22,
                                     height: 22,
                                     fontSize: '0.62rem',
-                                    fontWeight: 700,
+                                    fontWeight: 800,
                                     bgcolor: assignee.color,
                                     color: '#FFFFFF',
                                   }}
@@ -525,11 +656,7 @@ export function ListView({
       )}
 
       {/* Inline Status Menu */}
-      <Menu
-        anchorEl={statusAnchor?.el}
-        open={Boolean(statusAnchor)}
-        onClose={() => setStatusAnchor(null)}
-      >
+      <Menu anchorEl={statusAnchor?.el} open={Boolean(statusAnchor)} onClose={() => setStatusAnchor(null)}>
         {ISSUE_STATUSES.map((s) => (
           <MenuItem
             key={s.value}
@@ -539,7 +666,7 @@ export function ListView({
               }
               setStatusAnchor(null);
             }}
-            sx={{ fontSize: '0.8rem', gap: 1 }}
+            sx={{ fontSize: '0.82rem', gap: 1, minHeight: 38 }}
           >
             <StatusIcon status={s.value} size={14} />
             {s.label}
@@ -548,11 +675,7 @@ export function ListView({
       </Menu>
 
       {/* Inline Priority Menu */}
-      <Menu
-        anchorEl={priorityAnchor?.el}
-        open={Boolean(priorityAnchor)}
-        onClose={() => setPriorityAnchor(null)}
-      >
+      <Menu anchorEl={priorityAnchor?.el} open={Boolean(priorityAnchor)} onClose={() => setPriorityAnchor(null)}>
         {ISSUE_PRIORITIES.map((p) => (
           <MenuItem
             key={p.value}
@@ -562,7 +685,7 @@ export function ListView({
               }
               setPriorityAnchor(null);
             }}
-            sx={{ fontSize: '0.8rem', gap: 1 }}
+            sx={{ fontSize: '0.82rem', gap: 1, minHeight: 38 }}
           >
             <PriorityIcon priority={p.value} size={14} />
             {p.label}
@@ -570,66 +693,49 @@ export function ListView({
         ))}
       </Menu>
 
-      {/* Floating Bulk Actions Toolbar */}
+      {/* Floating Bulk Actions Bar (Safe above Mobile Bottom Bar) */}
       {selectedIds.length > 0 && (
         <Paper
-          elevation={8}
+          elevation={10}
+          className="giro-card-enter"
           sx={{
             position: 'fixed',
-            bottom: 24,
+            bottom: { xs: 72, md: 24 },
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 50,
-            px: 2.5,
-            py: 1.1,
+            maxWidth: 'calc(100vw - 24px)',
+            px: { xs: 1.5, md: 2.25 },
+            py: 1,
             borderRadius: 3,
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
-            gap: 1.5,
-            bgcolor: 'background.paper',
+            justifyContent: 'center',
+            gap: 1,
+            bgcolor: isDark ? '#0B101A' : '#FFFFFF',
             border: `1px solid ${theme.palette.primary.main}`,
-            boxShadow: `0 16px 40px ${alpha('#000000', 0.55)}`,
+            boxShadow: `0 18px 46px ${alpha('#000000', 0.55)}`,
           }}
         >
-          <Chip
-            label={`${selectedIds.length} selecionado(s)`}
-            color="primary"
-            size="small"
-            sx={{ fontWeight: 700 }}
-          />
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={(e) => setBulkStatusAnchor(e.currentTarget)}
-          >
-            Mudar Estado
+          <Chip label={`${selectedIds.length} sel.`} color="primary" size="small" sx={{ fontWeight: 700 }} />
+          <Button size="small" variant="outlined" onClick={(e) => setBulkStatusAnchor(e.currentTarget)}>
+            Estado
           </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={(e) => setBulkPriorityAnchor(e.currentTarget)}
-          >
-            Mudar Prioridade
+          <Button size="small" variant="outlined" onClick={(e) => setBulkPriorityAnchor(e.currentTarget)}>
+            Prioridade
           </Button>
-          <IconButton
-            size="small"
-            color="error"
-            onClick={() => onBulkDelete(selectedIds)}
-          >
+          <IconButton size="small" color="error" aria-label="Eliminar selecionados" onClick={() => onBulkDelete(selectedIds)}>
             <DeleteOutlineRounded fontSize="small" />
           </IconButton>
           <Button size="small" onClick={onClearSelection} sx={{ color: 'text.secondary' }}>
-            Cancelar
+            Limpar
           </Button>
         </Paper>
       )}
 
       {/* Bulk Status Menu */}
-      <Menu
-        anchorEl={bulkStatusAnchor}
-        open={Boolean(bulkStatusAnchor)}
-        onClose={() => setBulkStatusAnchor(null)}
-      >
+      <Menu anchorEl={bulkStatusAnchor} open={Boolean(bulkStatusAnchor)} onClose={() => setBulkStatusAnchor(null)}>
         {ISSUE_STATUSES.map((s) => (
           <MenuItem
             key={s.value}
@@ -637,7 +743,7 @@ export function ListView({
               onBulkUpdate(selectedIds, { status: s.value });
               setBulkStatusAnchor(null);
             }}
-            sx={{ fontSize: '0.8rem', gap: 1 }}
+            sx={{ fontSize: '0.82rem', gap: 1 }}
           >
             <StatusIcon status={s.value} size={14} />
             {s.label}
@@ -646,11 +752,7 @@ export function ListView({
       </Menu>
 
       {/* Bulk Priority Menu */}
-      <Menu
-        anchorEl={bulkPriorityAnchor}
-        open={Boolean(bulkPriorityAnchor)}
-        onClose={() => setBulkPriorityAnchor(null)}
-      >
+      <Menu anchorEl={bulkPriorityAnchor} open={Boolean(bulkPriorityAnchor)} onClose={() => setBulkPriorityAnchor(null)}>
         {ISSUE_PRIORITIES.map((p) => (
           <MenuItem
             key={p.value}
@@ -658,7 +760,7 @@ export function ListView({
               onBulkUpdate(selectedIds, { priority: p.value });
               setBulkPriorityAnchor(null);
             }}
-            sx={{ fontSize: '0.8rem', gap: 1 }}
+            sx={{ fontSize: '0.82rem', gap: 1 }}
           >
             <PriorityIcon priority={p.value} size={14} />
             {p.label}

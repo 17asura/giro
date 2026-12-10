@@ -22,6 +22,7 @@ import {
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
+  AddRounded,
   AutoAwesomeRounded,
   BoltRounded,
   CalendarMonthRounded,
@@ -85,6 +86,9 @@ interface TopBarProps {
   onOpenMobileMenu: () => void;
   onOpenTeamModal?: (project: Project) => void;
   onOpenTour: () => void;
+  onOpenCreateIssue?: () => void;
+  onOpenCommandPalette?: () => void;
+  canCreateIssue?: boolean;
 }
 
 export function TopBar({
@@ -112,8 +116,12 @@ export function TopBar({
   onOpenMobileMenu,
   onOpenTeamModal,
   onOpenTour,
+  onOpenCreateIssue,
+  onOpenCommandPalette,
+  canCreateIssue = true,
 }: TopBarProps) {
   const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
   const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
   const [rovoConverting, setRovoConverting] = useState(false);
 
@@ -184,30 +192,31 @@ export function TopBar({
     }
   };
 
-  // Breadcrumb trail for current scope
   const renderScopeHeader = () => {
     if (activeProject) {
       const parentGroup = groups.find((g) => g.id === activeProject.groupId);
       return (
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Stack direction="row" spacing={0.9} sx={{ alignItems: 'center', minWidth: 0 }}>
           <Box
             sx={{
-              width: 10,
-              height: 10,
+              width: 9,
+              height: 9,
               borderRadius: '50%',
               bgcolor: activeProject.color,
               boxShadow: `0 0 10px ${activeProject.color}`,
+              flexShrink: 0,
             }}
           />
           {parentGroup && (
             <Typography
               variant="body2"
+              noWrap
               sx={{ color: 'text.secondary', fontWeight: 600, display: { xs: 'none', sm: 'inline' } }}
             >
               {parentGroup.name} /
             </Typography>
           )}
-          <Typography variant="h6" sx={{ fontSize: '0.96rem', fontWeight: 700 }} noWrap>
+          <Typography variant="h6" sx={{ fontSize: { xs: '0.92rem', md: '0.98rem' }, fontWeight: 800 }} noWrap>
             {activeProject.name}
           </Typography>
           <Chip
@@ -215,7 +224,7 @@ export function TopBar({
             size="small"
             sx={{
               height: 19,
-              fontSize: '0.62rem',
+              fontSize: '0.6rem',
               fontWeight: 800,
               display: { xs: 'none', lg: 'inline-flex' },
               bgcolor: alpha(theme.palette.primary.main, 0.14),
@@ -230,11 +239,12 @@ export function TopBar({
                 startIcon={<GroupAddRounded sx={{ fontSize: 15 }} />}
                 onClick={() => onOpenTeamModal(activeProject)}
                 sx={{
-                  ml: 0.5,
-                  py: 0.25,
+                  display: { xs: 'none', sm: 'inline-flex' },
+                  ml: 0.25,
+                  py: 0.2,
                   px: 1,
                   fontSize: '0.72rem',
-                  borderColor: alpha(theme.palette.primary.main, 0.35),
+                  borderColor: alpha(theme.palette.primary.main, 0.32),
                 }}
               >
                 Equipa ({activeProject.memberCount || 1})
@@ -247,39 +257,41 @@ export function TopBar({
 
     if (activeGroup) {
       return (
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Stack direction="row" spacing={0.9} sx={{ alignItems: 'center', minWidth: 0 }}>
           <Box
             sx={{
-              width: 10,
-              height: 10,
-              borderRadius: 0.8,
+              width: 9,
+              height: 9,
+              borderRadius: 0.75,
               bgcolor: activeGroup.color,
+              flexShrink: 0,
             }}
           />
-          <Typography variant="h6" sx={{ fontSize: '0.96rem', fontWeight: 700 }} noWrap>
+          <Typography variant="h6" sx={{ fontSize: { xs: '0.92rem', md: '0.98rem' }, fontWeight: 800 }} noWrap>
             {activeGroup.name}
           </Typography>
           <Chip
             label="Grupo"
             size="small"
-            sx={{ height: 19, fontSize: '0.65rem', fontWeight: 700 }}
+            sx={{ height: 19, fontSize: '0.64rem', fontWeight: 700, display: { xs: 'none', sm: 'inline-flex' } }}
           />
         </Stack>
       );
     }
 
     return (
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+      <Stack direction="row" spacing={0.9} sx={{ alignItems: 'center', minWidth: 0 }}>
         <Box
           sx={{
-            width: 10,
-            height: 10,
+            width: 9,
+            height: 9,
             borderRadius: '50%',
             bgcolor: 'primary.main',
             boxShadow: `0 0 10px ${theme.palette.primary.main}`,
+            flexShrink: 0,
           }}
         />
-        <Typography variant="h6" sx={{ fontSize: '0.96rem', fontWeight: 700 }} noWrap>
+        <Typography variant="h6" sx={{ fontSize: { xs: '0.92rem', md: '0.98rem' }, fontWeight: 800 }} noWrap>
           Todo o Espaço
         </Typography>
       </Stack>
@@ -288,32 +300,38 @@ export function TopBar({
 
   return (
     <Box
+      component="header"
       sx={{
         borderBottom: `1px solid ${theme.palette.divider}`,
-        bgcolor: alpha(theme.palette.background.paper, 0.82),
-        backdropFilter: 'blur(14px)',
+        bgcolor: alpha(theme.palette.background.paper, isDark ? 0.84 : 0.9),
+        backdropFilter: 'blur(18px)',
         position: 'sticky',
         top: 0,
-        zIndex: 10,
+        zIndex: 20,
       }}
     >
+      {/* Row 1: Primary Bar */}
       <Box
         sx={{
-          px: { xs: 1.5, md: 3 },
-          py: 1.25,
+          px: { xs: 1.25, md: 2.5 },
+          py: { xs: 1, md: 1.15 },
           display: 'flex',
-          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 1.5,
+          gap: 1,
         }}
       >
-        {/* Left: Mobile drawer trigger + Breadcrumb + Count + Quick Presets */}
-        <Stack direction="row" spacing={1.2} sx={{ alignItems: "center", minWidth: 0 }}>
+        {/* Left: Hamburger + Scope + Count + Presets */}
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0, flex: 1 }}>
           <IconButton
             size="small"
             onClick={onOpenMobileMenu}
-            sx={{ display: { xs: 'inline-flex', md: 'none' } }}
+            sx={{
+              display: { xs: 'inline-flex', md: 'none' },
+              width: 38,
+              height: 38,
+              border: `1px solid ${theme.palette.divider}`,
+            }}
             aria-label="Abrir navegação"
           >
             <MenuRounded fontSize="small" />
@@ -325,22 +343,24 @@ export function TopBar({
             label={
               visibleCount === totalCount
                 ? `${totalCount}`
-                : `${visibleCount} / ${totalCount}`
+                : `${visibleCount}/${totalCount}`
             }
             size="small"
+            className="font-mono"
             sx={{
               height: 20,
-              fontFamily: '"JetBrains Mono", monospace',
-              fontSize: '0.68rem',
-              fontWeight: 600,
-              bgcolor: alpha(theme.palette.text.primary, 0.06),
+              fontSize: '0.67rem',
+              fontWeight: 700,
+              bgcolor: alpha(theme.palette.primary.main, 0.1),
+              color: 'primary.main',
+              flexShrink: 0,
             }}
           />
 
           <Stack
             direction="row"
-            spacing={0.75}
-             sx={{ display: { xs: 'none', xl: 'flex' }, pl: 0.5 }}
+            spacing={0.65}
+            sx={{ display: { xs: 'none', lg: 'flex' }, pl: 0.5 }}
           >
             <Chip
               label="Meus Itens (M)"
@@ -349,7 +369,7 @@ export function TopBar({
               onClick={() => onTogglePreset('mine')}
               color={activePreset === 'mine' ? 'primary' : 'default'}
               variant={activePreset === 'mine' ? 'filled' : 'outlined'}
-              sx={{ height: 24, fontSize: '0.71rem', fontWeight: 600 }}
+              sx={{ height: 24, fontSize: '0.7rem', fontWeight: 600 }}
             />
             <Chip
               label="Urgentes (U)"
@@ -358,14 +378,14 @@ export function TopBar({
               onClick={() => onTogglePreset('urgent')}
               color={activePreset === 'urgent' ? 'primary' : 'default'}
               variant={activePreset === 'urgent' ? 'filled' : 'outlined'}
-              sx={{ height: 24, fontSize: '0.71rem', fontWeight: 600 }}
+              sx={{ height: 24, fontSize: '0.7rem', fontWeight: 600 }}
             />
           </Stack>
         </Stack>
 
-        {/* Right: Search, JQL toggle, Filters, Swimlanes, View Switcher */}
-        <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
-          {/* Search Input */}
+        {/* Right: Desktop full controls + Mobile compact actions */}
+        <Stack direction="row" spacing={0.85} sx={{ alignItems: 'center', flexShrink: 0 }}>
+          {/* Desktop Search Input */}
           <TextField
             inputRef={searchInputRef}
             size="small"
@@ -373,10 +393,11 @@ export function TopBar({
             value={filters.search}
             onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
             sx={{
-              width: { xs: 145, sm: 200 },
+              display: { xs: 'none', md: 'inline-flex' },
+              width: { md: 175, lg: 205 },
               '& .MuiOutlinedInput-root': {
-                height: 32,
-                fontSize: '0.79rem',
+                height: 33,
+                fontSize: '0.78rem',
                 borderRadius: 2,
               },
             }}
@@ -391,6 +412,7 @@ export function TopBar({
                   <InputAdornment position="end">
                     <IconButton
                       size="small"
+                      aria-label="Limpar pesquisa"
                       onClick={() => onFiltersChange({ ...filters, search: '' })}
                       sx={{ p: 0.25 }}
                     >
@@ -402,18 +424,35 @@ export function TopBar({
             }}
           />
 
-          {/* JQL Mode Toggle Button */}
+          {/* Mobile Quick Command + New Item */}
+          {onOpenCommandPalette && (
+            <IconButton
+              size="small"
+              onClick={onOpenCommandPalette}
+              aria-label="Paleta de Comandos"
+              sx={{
+                display: { xs: 'inline-flex', md: 'none' },
+                width: 36,
+                height: 36,
+                border: `1px solid ${theme.palette.divider}`,
+              }}
+            >
+              <SearchRounded fontSize="small" />
+            </IconButton>
+          )}
+
+          {/* JQL Toggle */}
           <Tooltip title="Alternar Pesquisa JQL — Jira Query Language (Q)">
             <Button
               size="small"
               variant={filters.jqlMode ? 'contained' : 'outlined'}
-              startIcon={<CodeRounded sx={{ fontSize: 16 }} />}
-              onClick={() =>
-                onFiltersChange({ ...filters, jqlMode: !filters.jqlMode })
-              }
+              startIcon={<CodeRounded sx={{ fontSize: 15 }} />}
+              onClick={() => onFiltersChange({ ...filters, jqlMode: !filters.jqlMode })}
               sx={{
-                height: 32,
-                fontSize: '0.74rem',
+                height: { xs: 36, md: 33 },
+                minWidth: { xs: 'auto', md: 64 },
+                px: { xs: 1, md: 1.25 },
+                fontSize: '0.73rem',
                 fontWeight: 700,
                 borderColor: theme.palette.divider,
               }}
@@ -422,7 +461,7 @@ export function TopBar({
             </Button>
           </Tooltip>
 
-          {/* Filter Popover Trigger */}
+          {/* Filters Popover */}
           <Badge badgeContent={activeFilterCount} color="primary">
             <Button
               size="small"
@@ -430,35 +469,57 @@ export function TopBar({
               startIcon={<FilterListRounded sx={{ fontSize: 16 }} />}
               onClick={(e) => setFilterAnchor(e.currentTarget)}
               sx={{
-                height: 32,
+                height: { xs: 36, md: 33 },
+                minWidth: { xs: 36, md: 'auto' },
+                px: { xs: 1, md: 1.3 },
                 borderColor:
-                  activeFilterCount > 0
-                    ? theme.palette.primary.main
-                    : theme.palette.divider,
+                  activeFilterCount > 0 ? theme.palette.primary.main : theme.palette.divider,
                 color: activeFilterCount > 0 ? 'primary.main' : 'text.secondary',
-                fontSize: '0.76rem',
+                fontSize: '0.75rem',
+                '& .MuiButton-startIcon': { mr: { xs: 0, sm: 0.75 } },
               }}
             >
-              Filtros
+              <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+                Filtros
+              </Box>
             </Button>
           </Badge>
 
           {activeFilterCount > 0 && (
             <Tooltip title="Limpar todos os filtros">
-              <IconButton size="small" onClick={clearAllFilters}>
+              <IconButton size="small" onClick={clearAllFilters} aria-label="Limpar filtros">
                 <ClearRounded fontSize="small" />
               </IconButton>
             </Tooltip>
           )}
 
-          {/* Swimlane Selector when in Board View */}
+          {/* Mobile Quick Create CTA */}
+          {onOpenCreateIssue && canCreateIssue && (
+            <IconButton
+              size="small"
+              onClick={onOpenCreateIssue}
+              aria-label="Novo item"
+              sx={{
+                display: { xs: 'inline-flex', md: 'none' },
+                width: 36,
+                height: 36,
+                background: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
+                color: '#FFFFFF',
+                boxShadow: `0 4px 12px ${alpha('#007CFF', 0.45)}`,
+              }}
+            >
+              <AddRounded fontSize="small" />
+            </IconButton>
+          )}
+
+          {/* Swimlane Selector (Desktop Board) */}
           {view === 'board' && (
-            <FormControl size="small" sx={{ minWidth: 140, display: { xs: 'none', sm: 'inline-flex' } }}>
+            <FormControl size="small" sx={{ minWidth: 142, display: { xs: 'none', md: 'inline-flex' } }}>
               <Select
                 value={swimlaneBy}
                 onChange={(e) => onSwimlaneChange(e.target.value as SwimlaneMode)}
                 startAdornment={<ViewStreamRounded sx={{ fontSize: 15, mr: 0.6, color: 'text.secondary' }} />}
-                sx={{ height: 32, fontSize: '0.75rem', borderRadius: 2 }}
+                sx={{ height: 33, fontSize: '0.75rem', borderRadius: 2 }}
               >
                 <MenuItem value="none">Swimlane: Padrão</MenuItem>
                 <MenuItem value="epic">Raiar por Épico</MenuItem>
@@ -469,13 +530,13 @@ export function TopBar({
             </FormControl>
           )}
 
-          {/* Group By selector when in List view */}
+          {/* Group By Selector (Desktop List) */}
           {view === 'list' && (
-            <FormControl size="small" sx={{ minWidth: 138 }}>
+            <FormControl size="small" sx={{ minWidth: 142, display: { xs: 'none', md: 'inline-flex' } }}>
               <Select
                 value={groupBy}
                 onChange={(e) => onGroupByChange(e.target.value as GroupByMode)}
-                sx={{ height: 32, fontSize: '0.76rem', borderRadius: 2 }}
+                sx={{ height: 33, fontSize: '0.75rem', borderRadius: 2 }}
               >
                 <MenuItem value="status">Agrupar: Estado</MenuItem>
                 <MenuItem value="epic">Agrupar: Épico</MenuItem>
@@ -488,19 +549,23 @@ export function TopBar({
             </FormControl>
           )}
 
-          {/* View Switcher */}
+          {/* View Switcher (Desktop lg+) */}
           <ToggleButtonGroup
             size="small"
             exclusive
             value={view}
             onChange={(_, next) => next && onViewChange(next)}
             sx={{
-              display: { xs: 'none', lg: 'inline-flex' },
-              height: 32,
+              display: { xs: 'none', xl: 'inline-flex' },
+              height: 33,
               '& .MuiToggleButton-root': {
                 px: 1,
-                py: 0.5,
+                py: 0.45,
                 border: `1px solid ${theme.palette.divider}`,
+                '&.Mui-selected': {
+                  bgcolor: alpha(theme.palette.primary.main, 0.16),
+                  color: 'primary.main',
+                },
               },
             }}
           >
@@ -554,9 +619,13 @@ export function TopBar({
           <Tooltip title="Abrir Tour Guiado da App">
             <IconButton
               size="small"
+              aria-label="Abrir Tour Guiado"
               onClick={onOpenTour}
               sx={{
-                border: `1px solid ${alpha(theme.palette.primary.main, 0.35)}`,
+                display: { xs: 'none', sm: 'inline-flex' },
+                width: 33,
+                height: 33,
+                border: `1px solid ${alpha(theme.palette.primary.main, 0.3)}`,
                 color: 'primary.main',
               }}
             >
@@ -566,34 +635,136 @@ export function TopBar({
         </Stack>
       </Box>
 
+      {/* Mobile Compact Secondary Strip (Search + Context Control + Quick Presets) */}
+      <Box
+        sx={{
+          display: { xs: 'flex', md: 'none' },
+          alignItems: 'center',
+          gap: 1,
+          px: 1.25,
+          pb: 1,
+          overflowX: 'auto',
+        }}
+      >
+        <TextField
+          size="small"
+          placeholder="Filtrar itens..."
+          value={filters.search}
+          onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+          sx={{
+            flex: 1,
+            minWidth: 145,
+            '& .MuiOutlinedInput-root': {
+              height: 34,
+              fontSize: '0.82rem',
+              borderRadius: 2,
+            },
+          }}
+          slotProps={{
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchRounded sx={{ fontSize: 16, color: 'text.secondary' }} />
+                </InputAdornment>
+              ),
+              endAdornment: filters.search ? (
+                <InputAdornment position="end">
+                  <IconButton
+                    size="small"
+                    aria-label="Limpar pesquisa"
+                    onClick={() => onFiltersChange({ ...filters, search: '' })}
+                    sx={{ p: 0.25 }}
+                  >
+                    <ClearRounded sx={{ fontSize: 14 }} />
+                  </IconButton>
+                </InputAdornment>
+              ) : null,
+            },
+          }}
+        />
+
+        {view === 'board' && (
+          <Select
+            size="small"
+            value={swimlaneBy}
+            onChange={(e) => onSwimlaneChange(e.target.value as SwimlaneMode)}
+            sx={{ height: 34, fontSize: '0.75rem', borderRadius: 2, flexShrink: 0 }}
+          >
+            <MenuItem value="none">Padrão</MenuItem>
+            <MenuItem value="epic">Épico</MenuItem>
+            <MenuItem value="priority">Prioridade</MenuItem>
+            <MenuItem value="assignee">Pessoa</MenuItem>
+            <MenuItem value="type">Tipo</MenuItem>
+          </Select>
+        )}
+
+        {view === 'list' && (
+          <Select
+            size="small"
+            value={groupBy}
+            onChange={(e) => onGroupByChange(e.target.value as GroupByMode)}
+            sx={{ height: 34, fontSize: '0.75rem', borderRadius: 2, flexShrink: 0 }}
+          >
+            <MenuItem value="status">Estado</MenuItem>
+            <MenuItem value="epic">Épico</MenuItem>
+            <MenuItem value="priority">Prioridade</MenuItem>
+            <MenuItem value="type">Tipo</MenuItem>
+            <MenuItem value="sprint">Sprint</MenuItem>
+            <MenuItem value="assignee">Pessoa</MenuItem>
+            <MenuItem value="none">Todos</MenuItem>
+          </Select>
+        )}
+
+        <Chip
+          label="Meus"
+          size="small"
+          clickable
+          onClick={() => onTogglePreset('mine')}
+          color={activePreset === 'mine' ? 'primary' : 'default'}
+          variant={activePreset === 'mine' ? 'filled' : 'outlined'}
+          sx={{ height: 30, fontSize: '0.72rem', fontWeight: 700, flexShrink: 0 }}
+        />
+        <Chip
+          label="Urgentes"
+          size="small"
+          clickable
+          onClick={() => onTogglePreset('urgent')}
+          color={activePreset === 'urgent' ? 'primary' : 'default'}
+          variant={activePreset === 'urgent' ? 'filled' : 'outlined'}
+          sx={{ height: 30, fontSize: '0.72rem', fontWeight: 700, flexShrink: 0 }}
+        />
+      </Box>
+
       {/* Collapsible JQL Bar */}
-      <Collapse in={Boolean(filters.jqlMode)} timeout="auto" unmountOnExit>
+      <Collapse in={Boolean(filters.jqlMode)} timeout={200} unmountOnExit>
         <Box
           sx={{
-            px: { xs: 1.5, md: 3 },
-            py: 1.1,
+            px: { xs: 1.25, md: 2.5 },
+            py: 1.15,
             borderTop: `1px solid ${theme.palette.divider}`,
-            bgcolor: alpha(theme.palette.background.default, 0.65),
+            bgcolor: alpha(theme.palette.background.default, 0.7),
             display: 'flex',
             flexDirection: 'column',
             gap: 1,
           }}
         >
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { xs: 'stretch', sm: 'center' } }}>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1}
+            sx={{ alignItems: { xs: 'stretch', sm: 'center' } }}
+          >
             <TextField
               fullWidth
               size="small"
-              placeholder='Ex: type IN (bug, incident) AND priority = urgent ORDER BY dueDate ASC'
+              placeholder="Ex: type IN (bug, incident) AND priority = urgent ORDER BY dueDate ASC"
               value={filters.jqlQuery || ''}
-              onChange={(e) =>
-                onFiltersChange({ ...filters, jqlQuery: e.target.value })
-              }
+              onChange={(e) => onFiltersChange({ ...filters, jqlQuery: e.target.value })}
               error={!jqlValid}
               helperText={!jqlValid ? jqlError : undefined}
               sx={{
                 '& .MuiOutlinedInput-root': {
                   fontFamily: '"JetBrains Mono", monospace',
-                  fontSize: '0.76rem',
+                  fontSize: '0.77rem',
                 },
               }}
               slotProps={{
@@ -629,15 +800,18 @@ export function TopBar({
                 startIcon={<AutoAwesomeRounded fontSize="small" />}
                 onClick={handleRovoNlToJql}
                 disabled={rovoConverting}
-                sx={{ whiteSpace: 'nowrap', height: 34 }}
+                sx={{ whiteSpace: 'nowrap', minHeight: 36 }}
               >
                 Rovo NL → JQL
               </Button>
             </Tooltip>
           </Stack>
 
-          <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", overflowX: 'auto', pb: 0.2 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', mr: 0.5, whiteSpace: 'nowrap' }}>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', overflowX: 'auto', pb: 0.2 }}>
+            <Typography
+              variant="caption"
+              sx={{ fontWeight: 700, color: 'text.secondary', mr: 0.5, whiteSpace: 'nowrap' }}
+            >
               Consultas JQL:
             </Typography>
             {JQL_PRESET_QUERIES.map((preset) => (
@@ -654,8 +828,8 @@ export function TopBar({
                   })
                 }
                 sx={{
-                  height: 22,
-                  fontSize: '0.68rem',
+                  height: 24,
+                  fontSize: '0.69rem',
                   fontWeight: 600,
                   bgcolor:
                     filters.jqlQuery === preset.jql
@@ -676,7 +850,8 @@ export function TopBar({
         slotProps={{
           paper: {
             sx: {
-              width: 320,
+              width: { xs: 'calc(100vw - 24px)', sm: 330 },
+              maxWidth: 340,
               p: 2,
               mt: 1,
             },
@@ -684,8 +859,8 @@ export function TopBar({
         }}
       >
         <Stack spacing={1.75}>
-          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+          <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
               Filtros Avançados
             </Typography>
             {activeFilterCount > 0 && (
@@ -695,12 +870,14 @@ export function TopBar({
             )}
           </Stack>
 
-          {/* Status Chips */}
           <Box>
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, display: 'block', mb: 0.75 }}>
+            <Typography
+              variant="caption"
+              sx={{ color: 'text.secondary', fontWeight: 700, display: 'block', mb: 0.75 }}
+            >
               Estado
             </Typography>
-            <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.6 }}>
+            <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.6 }}>
               {ISSUE_STATUSES.map((s) => {
                 const selected = filters.statuses.includes(s.value);
                 return (
@@ -712,7 +889,7 @@ export function TopBar({
                     clickable
                     onClick={() => toggleStatusFilter(s.value)}
                     sx={{
-                      height: 24,
+                      height: 26,
                       fontSize: '0.72rem',
                       bgcolor: selected ? alpha(theme.palette.primary.main, 0.18) : 'transparent',
                       border: `1px solid ${
@@ -725,12 +902,14 @@ export function TopBar({
             </Stack>
           </Box>
 
-          {/* Priority Chips */}
           <Box>
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, display: 'block', mb: 0.75 }}>
+            <Typography
+              variant="caption"
+              sx={{ color: 'text.secondary', fontWeight: 700, display: 'block', mb: 0.75 }}
+            >
               Prioridade
             </Typography>
-            <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.6 }}>
+            <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.6 }}>
               {ISSUE_PRIORITIES.map((p) => {
                 const selected = filters.priorities.includes(p.value);
                 return (
@@ -742,7 +921,7 @@ export function TopBar({
                     clickable
                     onClick={() => togglePriorityFilter(p.value)}
                     sx={{
-                      height: 24,
+                      height: 26,
                       fontSize: '0.72rem',
                       bgcolor: selected ? alpha(theme.palette.primary.main, 0.18) : 'transparent',
                       border: `1px solid ${
@@ -757,9 +936,8 @@ export function TopBar({
 
           <Divider />
 
-          {/* Assignee Select */}
           <FormControl size="small" fullWidth>
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.5 }}>
+            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, mb: 0.5 }}>
               Responsável
             </Typography>
             <Select
@@ -771,7 +949,7 @@ export function TopBar({
               <MenuItem value="unassigned">Sem responsável</MenuItem>
               {users.map((u) => (
                 <MenuItem key={u.id} value={u.id}>
-                  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                     <Avatar sx={{ width: 18, height: 18, fontSize: '0.6rem', bgcolor: u.color }}>
                       {u.initials}
                     </Avatar>
@@ -782,9 +960,8 @@ export function TopBar({
             </Select>
           </FormControl>
 
-          {/* Label Select */}
           <FormControl size="small" fullWidth>
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.5 }}>
+            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, mb: 0.5 }}>
               Etiqueta
             </Typography>
             <Select
@@ -795,7 +972,7 @@ export function TopBar({
               <MenuItem value="all">Todas as etiquetas</MenuItem>
               {labels.map((l) => (
                 <MenuItem key={l.id} value={l.id}>
-                  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                     <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: l.color }} />
                     <span>{l.name}</span>
                   </Stack>
@@ -804,9 +981,8 @@ export function TopBar({
             </Select>
           </FormControl>
 
-          {/* Sprint Select */}
           <FormControl size="small" fullWidth>
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.5 }}>
+            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, mb: 0.5 }}>
               Ciclo / Sprint
             </Typography>
             <Select

@@ -81,18 +81,15 @@ export function OperationsView({
 
   const targetProject = activeProject || projects[0] || null;
 
-  // Automation form state
   const [ruleName, setRuleName] = useState('');
   const [ruleTrigger, setRuleTrigger] = useState<AutomationRule['trigger']>('issue_created');
   const [ruleCondition, setRuleCondition] = useState('priority = urgent');
   const [ruleAction, setRuleAction] = useState<AutomationRule['action']>('move_to_in_progress');
 
-  // Release form state
   const [relName, setRelName] = useState('');
   const [relDesc, setRelDesc] = useState('');
   const [relDate, setRelDate] = useState(() => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
 
-  // Intake form submission state
   const [selectedFormId, setSelectedFormId] = useState<string>('');
   const [reqTitle, setReqTitle] = useState('');
   const [reqDesc, setReqDesc] = useState('');
@@ -100,12 +97,10 @@ export function OperationsView({
   const [newFormTitle, setNewFormTitle] = useState('');
   const [newFormType, setNewFormType] = useState<IssueType>('service_request');
 
-  // KB article state
   const [kbTitle, setKbTitle] = useState('');
   const [kbCategory, setKbCategory] = useState('Operações & SRE');
   const [kbContent, setKbContent] = useState('');
 
-  // Rovo AI state
   const [rovoPrompt, setRovoPrompt] = useState('');
   const [rovoOutput, setRovoOutput] = useState<string>('');
   const [rovoSuggestedJql, setRovoSuggestedJql] = useState<string>('');
@@ -282,10 +277,10 @@ export function OperationsView({
 
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 }, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-      {/* Top Hub Header with Tabs */}
-      <Paper sx={{ borderRadius: 2.5, overflow: 'hidden' }}>
-        <Box sx={{ p: 2, pb: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+      {/* Top Hub Header */}
+      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', bgcolor: 'background.paper' }}>
+        <Box sx={{ p: { xs: 1.75, md: 2.25 }, pb: 1.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
             <Box
               sx={{
                 width: 40,
@@ -301,10 +296,10 @@ export function OperationsView({
             </Box>
             <Box>
               <Typography variant="h6" sx={{ fontSize: '1.02rem', fontWeight: 800 }}>
-                Centro de Operações Jira, Automações, ITSM & Rovo IA
+                Centro de Operações, Automações &amp; Rovo IA
               </Typography>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                Regras sem código, gestão de lançamentos, formulários de pedidos, Service Management e inteligência artificial
+                Regras sem código, lançamentos, formulários, ITSM e inteligência artificial
               </Typography>
             </Box>
           </Stack>
@@ -315,29 +310,29 @@ export function OperationsView({
           onChange={(_, v) => setTab(v)}
           variant="scrollable"
           scrollButtons="auto"
+          allowScrollButtonsMobile
           sx={{
-            px: 2,
+            px: { xs: 1, md: 2 },
             borderTop: `1px solid ${theme.palette.divider}`,
             '& .MuiTab-root': {
               textTransform: 'none',
               fontWeight: 700,
-              fontSize: '0.82rem',
+              fontSize: '0.8rem',
               minHeight: 46,
             },
           }}
         >
           <Tab value="automations" icon={<BoltRounded fontSize="small" />} iconPosition="start" label={`Automações (${automations.length})`} />
-          <Tab value="releases" icon={<RocketLaunchRounded fontSize="small" />} iconPosition="start" label={`Lançamentos & Versões (${releases.length})`} />
+          <Tab value="releases" icon={<RocketLaunchRounded fontSize="small" />} iconPosition="start" label={`Releases (${releases.length})`} />
           <Tab value="forms" icon={<DynamicFormRounded fontSize="small" />} iconPosition="start" label={`Formulários (${intakeForms.length})`} />
-          <Tab value="itsm" icon={<SupportAgentRounded fontSize="small" />} iconPosition="start" label={`ITSM & Base de Conhecimento (${kbArticles.length})`} />
+          <Tab value="itsm" icon={<SupportAgentRounded fontSize="small" />} iconPosition="start" label={`ITSM & KB (${kbArticles.length})`} />
           <Tab value="rovo" icon={<AutoAwesomeRounded fontSize="small" />} iconPosition="start" label="Rovo IA & Ecossistema" />
         </Tabs>
       </Paper>
 
-      {/* TAB 1: AUTOMATIONS */}
       {tab === 'automations' && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.3fr 0.9fr' }, gap: 2 }}>
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
             <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 1.5 }}>
               Regras de Automação Sem Código Ativas
             </Typography>
@@ -352,7 +347,7 @@ export function OperationsView({
                     key={rule.id}
                     sx={{
                       p: 1.5,
-                      borderRadius: 2,
+                      borderRadius: 2.5,
                       border: `1px solid ${theme.palette.divider}`,
                       display: 'flex',
                       alignItems: 'center',
@@ -360,12 +355,13 @@ export function OperationsView({
                       gap: 1.5,
                     }}
                   >
-                    <Box sx={{ flex: 1 }}>
-                      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                         <Typography sx={{ fontSize: '0.84rem', fontWeight: 700 }}>{rule.name}</Typography>
                         <Chip
-                          label={`${rule.runCount} execuções`}
+                          label={`${rule.runCount} exec.`}
                           size="small"
+                          className="font-mono"
                           sx={{ height: 19, fontSize: '0.64rem', fontWeight: 700 }}
                         />
                       </Stack>
@@ -374,13 +370,9 @@ export function OperationsView({
                       </Typography>
                     </Box>
 
-                    <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-                      <Switch
-                        size="small"
-                        checked={rule.enabled}
-                        onChange={() => handleToggleRule(rule)}
-                      />
-                      <IconButton size="small" onClick={() => handleDeleteRule(rule.id)}>
+                    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', flexShrink: 0 }}>
+                      <Switch size="small" checked={rule.enabled} onChange={() => handleToggleRule(rule)} />
+                      <IconButton size="small" aria-label="Remover automação" onClick={() => handleDeleteRule(rule.id)}>
                         <DeleteOutlineRounded fontSize="small" />
                       </IconButton>
                     </Stack>
@@ -390,7 +382,7 @@ export function OperationsView({
             </Stack>
           </Paper>
 
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
             <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 1.5 }}>
               Criar Nova Regra (Gatilho → Condição → Ação)
             </Typography>
@@ -444,6 +436,7 @@ export function OperationsView({
                 startIcon={<AddRounded />}
                 onClick={handleCreateRule}
                 disabled={!ruleName.trim() || !targetProject}
+                sx={{ minHeight: 40 }}
               >
                 Ativar Regra de Automação
               </Button>
@@ -452,12 +445,11 @@ export function OperationsView({
         </Box>
       )}
 
-      {/* TAB 2: RELEASES */}
       {tab === 'releases' && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.3fr 0.9fr' }, gap: 2 }}>
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
             <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 1.5 }}>
-              Coordenação de Versões & Entregas (Releases)
+              Coordenação de Versões &amp; Entregas (Releases)
             </Typography>
             <Stack spacing={1.5}>
               {releases.length === 0 ? (
@@ -474,13 +466,13 @@ export function OperationsView({
                     <Box
                       key={rel.id}
                       sx={{
-                        p: 1.6,
-                        borderRadius: 2,
+                        p: 1.75,
+                        borderRadius: 2.5,
                         border: `1px solid ${theme.palette.divider}`,
                       }}
                     >
-                      <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
-                        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                           <Typography sx={{ fontSize: '0.88rem', fontWeight: 800 }}>{rel.name}</Typography>
                           <Chip
                             label={
@@ -495,43 +487,39 @@ export function OperationsView({
                             sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
                           />
                           {rel.releaseDate && (
-                            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                              Data alvo: {rel.releaseDate}
+                            <Typography variant="caption" className="font-mono" sx={{ color: 'text.secondary' }}>
+                              {rel.releaseDate}
                             </Typography>
                           )}
                         </Stack>
 
                         <Stack direction="row" spacing={0.8}>
                           {rel.status !== 'released' && (
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              onClick={() => handleReleaseStatusChange(rel, 'released')}
-                            >
+                            <Button size="small" variant="outlined" onClick={() => handleReleaseStatusChange(rel, 'released')}>
                               Lançar Versão
                             </Button>
                           )}
-                          <IconButton size="small" onClick={() => handleDeleteRelease(rel.id)}>
+                          <IconButton size="small" aria-label="Eliminar versão" onClick={() => handleDeleteRelease(rel.id)}>
                             <DeleteOutlineRounded fontSize="small" />
                           </IconButton>
                         </Stack>
                       </Stack>
 
                       {rel.description && (
-                        <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.5 }}>
+                        <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.6 }}>
                           {rel.description}
                         </Typography>
                       )}
 
-                      <Stack direction="row" sx={{ justifyContent: "space-between", mt: 1, mb: 0.4 }}>
+                      <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 1.25, mb: 0.4 }}>
                         <Typography variant="caption" sx={{ fontWeight: 600 }}>
                           {doneCount} de {relIssues.length} itens concluídos
                         </Typography>
-                        <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                        <Typography variant="caption" className="font-mono" sx={{ fontWeight: 700 }}>
                           {pct}%
                         </Typography>
                       </Stack>
-                      <LinearProgress variant="determinate" value={pct} sx={{ height: 6, borderRadius: 3 }} />
+                      <LinearProgress variant="determinate" value={pct} sx={{ height: 6 }} />
                     </Box>
                   );
                 })
@@ -539,7 +527,7 @@ export function OperationsView({
             </Stack>
           </Paper>
 
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
             <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 1.5 }}>
               Planear Nova Versão / Release
             </Typography>
@@ -575,6 +563,7 @@ export function OperationsView({
                 startIcon={<RocketLaunchRounded />}
                 onClick={handleCreateRelease}
                 disabled={!relName.trim() || !targetProject}
+                sx={{ minHeight: 40 }}
               >
                 Criar Versão
               </Button>
@@ -583,15 +572,14 @@ export function OperationsView({
         </Box>
       )}
 
-      {/* TAB 3: INTAKE FORMS */}
       {tab === 'forms' && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.1fr 0.9fr' }, gap: 2 }}>
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
             <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 0.5 }}>
               Submeter Pedido Estruturado através de Formulário
             </Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 2 }}>
-              Os pedidos submetidos entram diretamente na fila de Triagem do projeto com todos os campos estruturados.
+              Os pedidos submetidos entram diretamente na fila de Triagem do projeto.
             </Typography>
 
             <Stack spacing={1.5}>
@@ -648,13 +636,14 @@ export function OperationsView({
                 variant="contained"
                 onClick={handleSubmitFormRequest}
                 disabled={!reqTitle.trim() || intakeForms.length === 0}
+                sx={{ minHeight: 40 }}
               >
                 Submeter Pedido para Triagem
               </Button>
             </Stack>
           </Paper>
 
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
             <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 1.5 }}>
               Criar Novo Modelo de Formulário
             </Typography>
@@ -686,6 +675,7 @@ export function OperationsView({
                 startIcon={<AddRounded />}
                 onClick={handleCreateForm}
                 disabled={!newFormTitle.trim() || !targetProject}
+                sx={{ minHeight: 40 }}
               >
                 Publicar Formulário
               </Button>
@@ -694,14 +684,13 @@ export function OperationsView({
         </Box>
       )}
 
-      {/* TAB 4: ITSM & KNOWLEDGE BASE */}
       {tab === 'itsm' && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.1fr 0.9fr' }, gap: 2 }}>
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5 }}>
               <SupportAgentRounded color="primary" fontSize="small" />
               <Typography sx={{ fontSize: '0.92rem', fontWeight: 800 }}>
-                Fila Jira Service Management (Incidentes, Pedidos & Alterações)
+                Fila ITSM (Incidentes, Pedidos &amp; Alterações)
               </Typography>
             </Stack>
 
@@ -716,14 +705,16 @@ export function OperationsView({
                     key={item.id}
                     onClick={() => onSelectIssue(item.id)}
                     sx={{
-                      p: 1.2,
-                      borderRadius: 1.8,
+                      p: 1.25,
+                      borderRadius: 2,
                       cursor: 'pointer',
                       border: `1px solid ${theme.palette.divider}`,
                       display: 'flex',
                       alignItems: 'center',
                       gap: 1.2,
-                      '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.05) },
+                      '@media (hover: hover) and (pointer: fine)': {
+                        '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.05) },
+                      },
                     }}
                   >
                     <TypeIcon type={item.type} size={15} />
@@ -743,11 +734,11 @@ export function OperationsView({
             </Stack>
           </Paper>
 
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5 }}>
               <MenuBookRounded color="primary" fontSize="small" />
               <Typography sx={{ fontSize: '0.92rem', fontWeight: 800 }}>
-                Base de Conhecimento (Confluence / Runbooks)
+                Base de Conhecimento (Runbooks)
               </Typography>
             </Stack>
 
@@ -756,18 +747,18 @@ export function OperationsView({
                 <Box
                   key={kb.id}
                   sx={{
-                    p: 1.3,
-                    borderRadius: 1.8,
+                    p: 1.4,
+                    borderRadius: 2,
                     border: `1px solid ${theme.palette.divider}`,
                   }}
                 >
-                  <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
-                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
                       <DescriptionRounded fontSize="small" color="primary" />
-                      <Typography sx={{ fontSize: '0.82rem', fontWeight: 700 }}>{kb.title}</Typography>
+                      <Typography sx={{ fontSize: '0.82rem', fontWeight: 700 }} noWrap>{kb.title}</Typography>
                       <Chip label={kb.category} size="small" sx={{ height: 18, fontSize: '0.62rem' }} />
                     </Stack>
-                    <IconButton size="small" onClick={() => handleDeleteKb(kb.id)}>
+                    <IconButton size="small" aria-label="Remover artigo" onClick={() => handleDeleteKb(kb.id)}>
                       <DeleteOutlineRounded fontSize="small" />
                     </IconButton>
                   </Stack>
@@ -782,24 +773,12 @@ export function OperationsView({
             </Stack>
 
             <Divider sx={{ my: 1.5 }} />
-            <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, mb: 1 }}>
+            <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, mb: 1 }}>
               Novo Artigo / Runbook
             </Typography>
             <Stack spacing={1.2}>
-              <TextField
-                size="small"
-                label="Título do Artigo"
-                value={kbTitle}
-                onChange={(e) => setKbTitle(e.target.value)}
-                fullWidth
-              />
-              <TextField
-                size="small"
-                label="Categoria"
-                value={kbCategory}
-                onChange={(e) => setKbCategory(e.target.value)}
-                fullWidth
-              />
+              <TextField size="small" label="Título do Artigo" value={kbTitle} onChange={(e) => setKbTitle(e.target.value)} fullWidth />
+              <TextField size="small" label="Categoria" value={kbCategory} onChange={(e) => setKbCategory(e.target.value)} fullWidth />
               <TextField
                 size="small"
                 label="Conteúdo / Passos de Resolução"
@@ -815,6 +794,7 @@ export function OperationsView({
                 startIcon={<AddRounded />}
                 onClick={handleCreateKb}
                 disabled={!kbTitle.trim() || !kbContent.trim() || !targetProject}
+                sx={{ minHeight: 38 }}
               >
                 Guardar na Base de Conhecimento
               </Button>
@@ -823,11 +803,10 @@ export function OperationsView({
         </Box>
       )}
 
-      {/* TAB 5: ROVO AI & ECOSYSTEM */}
       {tab === 'rovo' && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.15fr 0.85fr' }, gap: 2 }}>
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
               <AutoAwesomeRounded color="primary" />
               <Typography sx={{ fontSize: '0.94rem', fontWeight: 800 }}>
                 Agente Rovo / Atlassian Intelligence
@@ -847,7 +826,7 @@ export function OperationsView({
               sx={{ mb: 1.5 }}
             />
 
-            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", mb: 2 }}>
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mb: 2 }}>
               <Button
                 size="small"
                 variant="contained"
@@ -855,53 +834,34 @@ export function OperationsView({
                 onClick={() => handleRunRovoAction('analyze_risks')}
                 disabled={rovoBusy}
               >
-                Analisar Riscos & Temas
+                Analisar Riscos &amp; Temas
               </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => handleRunRovoAction('status_update')}
-                disabled={rovoBusy}
-              >
-                Gerar Atualização de Estado
+              <Button size="small" variant="outlined" onClick={() => handleRunRovoAction('status_update')} disabled={rovoBusy}>
+                Gerar Atualização
               </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => handleRunRovoAction('format_description')}
-                disabled={rovoBusy}
-              >
-                Estruturar Especificação
+              <Button size="small" variant="outlined" onClick={() => handleRunRovoAction('format_description')} disabled={rovoBusy}>
+                Estruturar Spec
               </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => handleRunRovoAction('jql_translate')}
-                disabled={rovoBusy}
-              >
+              <Button size="small" variant="outlined" onClick={() => handleRunRovoAction('jql_translate')} disabled={rovoBusy}>
                 Converter para JQL
               </Button>
             </Stack>
 
             {rovoOutput && (
               <Box
+                className="giro-card-enter"
                 sx={{
-                  p: 1.6,
-                  borderRadius: 2,
-                  bgcolor: alpha(theme.palette.primary.main, 0.07),
+                  p: 1.75,
+                  borderRadius: 2.5,
+                  bgcolor: alpha(theme.palette.primary.main, 0.08),
                   border: `1px solid ${alpha(theme.palette.primary.main, 0.35)}`,
                 }}
               >
-                <Typography sx={{ fontSize: '0.8rem', whiteSpace: 'pre-line', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: '0.81rem', whiteSpace: 'pre-line', lineHeight: 1.6 }}>
                   {rovoOutput}
                 </Typography>
                 {rovoSuggestedJql && (
-                  <Button
-                    size="small"
-                    variant="contained"
-                    sx={{ mt: 1.2 }}
-                    onClick={() => onApplyJql(rovoSuggestedJql)}
-                  >
+                  <Button size="small" variant="contained" sx={{ mt: 1.25 }} onClick={() => onApplyJql(rovoSuggestedJql)}>
                     Aplicar JQL: {rovoSuggestedJql}
                   </Button>
                 )}
@@ -909,11 +869,11 @@ export function OperationsView({
             )}
           </Paper>
 
-          <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.5 }}>
+          <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5 }}>
               <ExtensionRounded color="primary" />
               <Typography sx={{ fontSize: '0.94rem', fontWeight: 800 }}>
-                Ecossistema & Integrações Nativas
+                Ecossistema &amp; Integrações Nativas
               </Typography>
             </Stack>
 
@@ -930,23 +890,20 @@ export function OperationsView({
                 <Box
                   key={integ.id}
                   sx={{
-                    p: 1.2,
-                    borderRadius: 1.8,
+                    p: 1.25,
+                    borderRadius: 2,
                     border: `1px solid ${theme.palette.divider}`,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                   }}
                 >
-                  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                    <CheckCircleRounded
-                      fontSize="small"
-                      sx={{ color: integ.connected ? '#10B981' : 'text.disabled' }}
-                    />
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                    <CheckCircleRounded fontSize="small" sx={{ color: integ.connected ? '#00C853' : 'text.disabled' }} />
                     <Box>
                       <Typography sx={{ fontSize: '0.82rem', fontWeight: 700 }}>{integ.name}</Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                        Categoria: {(integ.category || 'app').toUpperCase()}
+                        {(integ.category || 'app').toUpperCase()}
                       </Typography>
                     </Box>
                   </Stack>

@@ -131,12 +131,11 @@ export function SprintsView({
     return (
       <Paper
         key={sprint.id}
-        elevation={sprint.status === 'active' ? 3 : 0}
+        variant="outlined"
         className="giro-card-enter"
         sx={{
-          p: 2.5,
+          overflow: 'hidden',
           borderRadius: 3,
-          border: 1,
           borderColor: sprint.status === 'active' ? 'primary.main' : 'divider',
           bgcolor:
             sprint.status === 'active'
@@ -144,215 +143,222 @@ export function SprintsView({
               : 'background.paper',
         }}
       >
-        <Stack spacing={2}>
-          <Stack direction="row" sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
-            <Box>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                {proj && (
+        {sprint.status === 'active' && (
+          <Box sx={{ height: 3, background: 'linear-gradient(90deg, #007CFF 0%, #4DA6FF 100%)' }} />
+        )}
+        <Box sx={{ p: { xs: 1.75, sm: 2.5 } }}>
+          <Stack spacing={2}>
+            <Stack direction="row" sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
+                  {proj && (
+                    <Chip
+                      size="small"
+                      label={proj.key}
+                      className="font-mono"
+                      sx={{ height: 22, bgcolor: alpha(proj.color, 0.16), color: proj.color }}
+                    />
+                  )}
+                  <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                    {sprint.name}
+                  </Typography>
                   <Chip
                     size="small"
-                    label={proj.key}
-                    className="font-mono"
-                    sx={{ height: 22, bgcolor: alpha(proj.color, 0.18), color: proj.color }}
+                    label={
+                      sprint.status === 'active'
+                        ? 'Ativo'
+                        : sprint.status === 'planned'
+                        ? 'Planeado'
+                        : 'Concluído'
+                    }
+                    color={
+                      sprint.status === 'active'
+                        ? 'success'
+                        : sprint.status === 'completed'
+                        ? 'info'
+                        : 'default'
+                    }
+                    sx={{ height: 21, fontSize: 11 }}
                   />
+                </Stack>
+
+                {sprint.goal && (
+                  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.75, color: 'text.secondary' }}>
+                    <FlagRounded sx={{ fontSize: 15, color: 'primary.main' }} />
+                    <Typography variant="caption">{sprint.goal}</Typography>
+                  </Stack>
                 )}
-                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                  {sprint.name}
-                </Typography>
-                <Chip
-                  size="small"
-                  label={
-                    sprint.status === 'active'
-                      ? 'Ativo'
-                      : sprint.status === 'planned'
-                      ? 'Planeado'
-                      : 'Concluído'
-                  }
-                  color={
-                    sprint.status === 'active'
-                      ? 'success'
-                      : sprint.status === 'completed'
-                      ? 'info'
-                      : 'default'
-                  }
-                  sx={{ height: 21, fontSize: 11 }}
-                />
-              </Stack>
 
-              {sprint.goal && (
-                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.75, color: 'text.secondary' }}>
-                  <FlagRounded sx={{ fontSize: 15, color: 'primary.main' }} />
-                  <Typography variant="caption">{sprint.goal}</Typography>
-                </Stack>
-              )}
-
-              {(sprint.startDate || sprint.endDate) && (
-                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.5, color: 'text.secondary' }}>
-                  <CalendarTodayRounded sx={{ fontSize: 13 }} />
-                  <Typography variant="caption" className="font-mono">
-                    {formatShortDate(sprint.startDate)} → {formatShortDate(sprint.endDate)}
-                  </Typography>
-                  {daysLeftLabel && (
-                    <Typography variant="caption" color="primary.main" sx={{ fontWeight: 700 }}>
-                      ({daysLeftLabel})
+                {(sprint.startDate || sprint.endDate) && (
+                  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.5, color: 'text.secondary', flexWrap: 'wrap' }}>
+                    <CalendarTodayRounded sx={{ fontSize: 13 }} />
+                    <Typography variant="caption" className="font-mono">
+                      {formatShortDate(sprint.startDate)} → {formatShortDate(sprint.endDate)}
                     </Typography>
-                  )}
-                </Stack>
-              )}
-            </Box>
+                    {daysLeftLabel && (
+                      <Typography variant="caption" color="primary.main" sx={{ fontWeight: 700 }}>
+                        ({daysLeftLabel})
+                      </Typography>
+                    )}
+                  </Stack>
+                )}
+              </Box>
+
+              <Box>
+                {sprint.status === 'planned' && (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<PlayArrowRounded />}
+                    onClick={() => onUpdateSprint(sprint.id, { status: 'active' })}
+                    sx={{ minHeight: 36 }}
+                  >
+                    Iniciar Ciclo
+                  </Button>
+                )}
+                {sprint.status === 'active' && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<CheckCircleOutlineRounded />}
+                    onClick={() => {
+                      const nextPlanned = plannedSprints.find((p) => p.projectId === sprint.projectId);
+                      setMoveTarget(nextPlanned?.id || 'backlog');
+                      setCompletingSprint(sprint);
+                    }}
+                    sx={{ minHeight: 36 }}
+                  >
+                    Concluir ({unfinishedCount} abertas)
+                  </Button>
+                )}
+              </Box>
+            </Stack>
 
             <Box>
-              {sprint.status === 'planned' && (
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<PlayArrowRounded />}
-                  onClick={() => onUpdateSprint(sprint.id, { status: 'active' })}
-                >
-                  Iniciar Ciclo
-                </Button>
-              )}
-              {sprint.status === 'active' && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<CheckCircleOutlineRounded />}
-                  onClick={() => {
-                    const nextPlanned = plannedSprints.find((p) => p.projectId === sprint.projectId);
-                    setMoveTarget(nextPlanned?.id || 'backlog');
-                    setCompletingSprint(sprint);
-                  }}
-                >
-                  Concluir Ciclo ({unfinishedCount} abertas)
-                </Button>
-              )}
+              <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.6 }}>
+                <Typography variant="caption" className="font-mono" color="text.secondary">
+                  {doneIssues.length}/{spIssues.length} tarefas concluídas
+                </Typography>
+                <Typography variant="caption" className="font-mono" sx={{ fontWeight: 700 }}>
+                  {donePoints}/{totalPoints} pts ({pct}%)
+                </Typography>
+              </Stack>
+              <LinearProgress variant="determinate" value={pct} color="primary" sx={{ height: 7, borderRadius: 4 }} />
             </Box>
-          </Stack>
 
-          <Box>
-            <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.5 }}>
-              <Typography variant="caption" className="font-mono" color="text.secondary">
-                {doneIssues.length}/{spIssues.length} tarefas concluídas
+            {spIssues.length === 0 ? (
+              <Typography
+                variant="caption"
+                color="text.disabled"
+                align="center"
+                sx={{ py: 2.5, border: '1px dashed', borderColor: 'divider', borderRadius: 2.5 }}
+              >
+                Nenhuma tarefa neste ciclo. Move tarefas do Backlog abaixo.
               </Typography>
-              <Typography variant="caption" className="font-mono" sx={{ fontWeight: 700 }}>
-                {donePoints}/{totalPoints} pts ({pct}%)
-              </Typography>
-            </Stack>
-            <LinearProgress
-              variant="determinate"
-              value={pct}
-              color="primary"
-              sx={{ height: 8, borderRadius: 4 }}
-            />
-          </Box>
-
-          {spIssues.length === 0 ? (
-            <Typography
-              variant="caption"
-              color="text.disabled"
-              align="center"
-              sx={{ py: 2, border: '1px dashed', borderColor: 'divider', borderRadius: 2 }}
-            >
-              Nenhuma tarefa neste ciclo. Move tarefas do Backlog abaixo.
-            </Typography>
-          ) : (
-            <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden' }}>
-              {spIssues.map((issue) => {
-                const assignee = issue.assigneeId ? userMap.get(issue.assigneeId) : null;
-                return (
-                  <Box
-                    key={issue.id}
-                    onClick={() => onSelectIssue(issue)}
-                    sx={{
-                      px: 1.75,
-                      py: 1,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 1.25,
-                      borderBottom: 1,
-                      borderColor: 'divider',
-                      cursor: 'pointer',
-                      '&:last-child': { borderBottom: 0 },
-                      '&:hover': { bgcolor: 'action.hover' },
-                    }}
-                  >
-                    <PriorityIcon priority={issue.priority} size={15} />
-                    <Typography variant="caption" className="font-mono" color="text.secondary" sx={{ width: 54 }}>
-                      {issue.key}
-                    </Typography>
-                    <StatusIcon status={issue.status} size={16} />
-                    <Typography
-                      variant="body2"
-                      noWrap
+            ) : (
+              <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden' }}>
+                {spIssues.map((issue) => {
+                  const assignee = issue.assigneeId ? userMap.get(issue.assigneeId) : null;
+                  return (
+                    <Box
+                      key={issue.id}
+                      onClick={() => onSelectIssue(issue)}
                       sx={{
-                        flex: 1,
-                        fontWeight: 500,
-                        fontSize: 13,
-                        textDecoration: issue.status === 'done' ? 'line-through' : 'none',
-                        color: issue.status === 'done' ? 'text.disabled' : 'text.primary',
+                        px: { xs: 1.25, sm: 1.75 },
+                        py: 1.1,
+                        display: 'flex',
+                        flexWrap: { xs: 'wrap', sm: 'nowrap' },
+                        alignItems: 'center',
+                        gap: 1,
+                        borderBottom: 1,
+                        borderColor: 'divider',
+                        cursor: 'pointer',
+                        '&:last-child': { borderBottom: 0 },
+                        '@media (hover: hover) and (pointer: fine)': {
+                          '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.04) },
+                        },
                       }}
                     >
-                      {issue.title}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
-                      {STATUS_META[issue.status].short}
-                    </Typography>
-                    {issue.estimate && (
-                      <Chip size="small" label={`${issue.estimate}p`} className="font-mono" sx={{ height: 20, fontSize: 10.5 }} />
-                    )}
-                    <UserAvatar user={assignee} size={22} />
-                    {sprint.status !== 'completed' && (
-                      <Button
-                        size="small"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onUpdateIssue(issue.id, { sprintId: null });
+                      <PriorityIcon priority={issue.priority} size={14} />
+                      <Typography variant="caption" className="font-mono" color="text.secondary" sx={{ minWidth: 58, fontWeight: 700 }}>
+                        {issue.identifier || issue.key}
+                      </Typography>
+                      <StatusIcon status={issue.status} size={15} />
+                      <Typography
+                        variant="body2"
+                        noWrap
+                        sx={{
+                          flex: 1,
+                          minWidth: { xs: '55%', sm: 0 },
+                          fontWeight: 600,
+                          fontSize: 13,
+                          textDecoration: issue.status === 'done' ? 'line-through' : 'none',
+                          color: issue.status === 'done' ? 'text.disabled' : 'text.primary',
                         }}
-                        sx={{ fontSize: 11, minWidth: 'auto', px: 1 }}
                       >
-                        Backlog
-                      </Button>
-                    )}
-                  </Box>
-                );
-              })}
-            </Paper>
-          )}
-        </Stack>
+                        {issue.title}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
+                        {STATUS_META[issue.status].short}
+                      </Typography>
+                      {issue.estimate !== null && (
+                        <Chip size="small" label={`${issue.estimate}p`} className="font-mono" sx={{ height: 20, fontSize: 10.5 }} />
+                      )}
+                      <UserAvatar user={assignee} size={22} />
+                      {sprint.status !== 'completed' && (
+                        <Button
+                          size="small"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateIssue(issue.id, { sprintId: null });
+                          }}
+                          sx={{ fontSize: 11, minWidth: 'auto', px: 1, ml: { xs: 'auto', sm: 0 } }}
+                        >
+                          Backlog
+                        </Button>
+                      )}
+                    </Box>
+                  );
+                })}
+              </Paper>
+            )}
+          </Stack>
+        </Box>
       </Paper>
     );
   }
 
   return (
-    <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 2, lg: 3.5 }, bgcolor: 'background.default' }}>
-      <Stack spacing={3} sx={{ maxWidth: 1020, mx: 'auto' }}>
-        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
+    <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 1.5, md: 3 }, bgcolor: 'background.default' }}>
+      <Stack spacing={3} sx={{ maxWidth: 1040, mx: 'auto' }}>
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
           <Box>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <RefreshRounded color="primary" />
-              <Typography variant="h6" sx={{ fontWeight: 700 }}>
+              <Typography variant="h6" sx={{ fontWeight: 800 }}>
                 Ciclos de Execução &amp; Backlog
               </Typography>
             </Stack>
             <Typography variant="caption" color="text.secondary">
-              Planeia ciclos curtos, acompanha a velocidade por pontos e mantém o backlog organizado.
+              Planeie ciclos curtos, acompanhe a velocidade por pontos e mantenha o backlog organizado.
             </Typography>
           </Box>
           <Button
             variant="contained"
             startIcon={<AddRounded />}
             onClick={() => setShowNewForm((v) => !v)}
+            sx={{ minHeight: 38 }}
           >
             Novo Ciclo
           </Button>
         </Stack>
 
-        <Collapse in={showNewForm}>
+        <Collapse in={showNewForm} timeout={200}>
           <Paper
             component="form"
             onSubmit={handleCreateSprint}
-            elevation={3}
-            sx={{ p: 2.5, borderRadius: 3, border: 1, borderColor: 'primary.main' }}
+            variant="outlined"
+            sx={{ p: 2.5, borderRadius: 3, borderColor: 'primary.main', bgcolor: 'background.paper' }}
           >
             <Stack spacing={2}>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
@@ -419,7 +425,7 @@ export function SprintsView({
 
         {activeSprints.length > 0 && (
           <Stack spacing={1.5}>
-            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>
+            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 800 }}>
               Em Execução
             </Typography>
             {activeSprints.map(renderSprintCard)}
@@ -428,7 +434,7 @@ export function SprintsView({
 
         {plannedSprints.length > 0 && (
           <Stack spacing={1.5}>
-            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>
+            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 800 }}>
               Próximos Ciclos
             </Typography>
             {plannedSprints.map(renderSprintCard)}
@@ -438,11 +444,11 @@ export function SprintsView({
         <Stack spacing={1.5}>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <LayersRounded fontSize="small" color="action" />
-            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>
+            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 800 }}>
               Backlog ({backlogIssues.length})
             </Typography>
           </Stack>
-          <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
+          <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', bgcolor: 'background.paper' }}>
             {backlogIssues.length === 0 ? (
               <Typography variant="caption" color="text.disabled" align="center" sx={{ display: 'block', p: 3 }}>
                 Backlog vazio — todas as tarefas abertas estão atribuídas a ciclos.
@@ -468,18 +474,20 @@ export function SprintsView({
                       borderColor: 'divider',
                       cursor: 'pointer',
                       '&:last-child': { borderBottom: 0 },
-                      '&:hover': { bgcolor: 'action.hover' },
+                      '@media (hover: hover) and (pointer: fine)': {
+                        '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.04) },
+                      },
                     }}
                   >
-                    <PriorityIcon priority={issue.priority} size={15} />
-                    <Typography variant="caption" className="font-mono" color="text.secondary" sx={{ width: 54 }}>
-                      {issue.key}
+                    <PriorityIcon priority={issue.priority} size={14} />
+                    <Typography variant="caption" className="font-mono" color="text.secondary" sx={{ minWidth: 58, fontWeight: 700 }}>
+                      {issue.identifier || issue.key}
                     </Typography>
-                    <StatusIcon status={issue.status} size={16} />
-                    <Typography variant="body2" noWrap sx={{ flex: 1, fontWeight: 600, fontSize: 13 }}>
+                    <StatusIcon status={issue.status} size={15} />
+                    <Typography variant="body2" noWrap sx={{ flex: 1, minWidth: { xs: '55%', sm: 0 }, fontWeight: 600, fontSize: 13 }}>
                       {issue.title}
                     </Typography>
-                    {issue.estimate && (
+                    {issue.estimate !== null && (
                       <Chip size="small" label={`${issue.estimate}p`} className="font-mono" sx={{ height: 20, fontSize: 10.5 }} />
                     )}
                     <UserAvatar user={assignee} size={22} />
@@ -497,7 +505,7 @@ export function SprintsView({
                               });
                             }
                           }}
-                          sx={{ height: 28, fontSize: 11.5, minWidth: { xs: 120, sm: 140 } }}
+                          sx={{ height: 32, fontSize: 12, minWidth: { xs: 135, sm: 150 } }}
                         >
                           <MenuItem value="">+ Mover p/ ciclo</MenuItem>
                           {projSprints.map((sp) => (
@@ -516,8 +524,8 @@ export function SprintsView({
         </Stack>
 
         {completedSprints.length > 0 && (
-          <Stack spacing={1.5} sx={{ opacity: 0.8 }}>
-            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>
+          <Stack spacing={1.5} sx={{ opacity: 0.85 }}>
+            <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 800 }}>
               Ciclos Concluídos
             </Typography>
             {completedSprints.map(renderSprintCard)}

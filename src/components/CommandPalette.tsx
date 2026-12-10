@@ -10,7 +10,6 @@ import {
   ListItemText,
   TextField,
   Typography,
-  Zoom,
   alpha,
   useTheme,
 } from '@mui/material';
@@ -268,12 +267,17 @@ export function CommandPalette({
     <Dialog
       open={open}
       onClose={onClose}
-      slots={{ transition: Zoom }}
+      transitionDuration={0}
       maxWidth="sm"
       fullWidth
       slotProps={{
         paper: {
-          sx: { mt: '-15vh', overflow: 'hidden' },
+          sx: {
+            mt: { xs: 2, sm: '-14vh' },
+            overflow: 'hidden',
+            borderRadius: 3,
+            border: `1px solid ${alpha(theme.palette.primary.main, 0.3)}`,
+          },
           onKeyDown: (e: React.KeyboardEvent) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();

@@ -78,6 +78,7 @@ export function BoardView({
   onOpenCreateWithStatus,
 }: BoardViewProps) {
   const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<IssueStatus | null>(null);
@@ -206,6 +207,7 @@ export function BoardView({
     return (
       <Paper
         key={issue.id}
+        elevation={0}
         draggable={!isMobile}
         onDragStart={(e) => handleDragStart(e, issue.id)}
         onDragEnd={handleDragEnd}
@@ -213,13 +215,14 @@ export function BoardView({
           onFocusIssue(issue.id);
           onSelectIssue(issue.id);
         }}
+        className="giro-interactive giro-interactive-lift"
         sx={{
-          p: density === 'compact' ? 1.1 : 1.5,
-          borderRadius: 2,
+          p: isMobile ? 1.65 : density === 'compact' ? 1.15 : 1.5,
+          borderRadius: 2.5,
           cursor: 'pointer',
           opacity: isDragging ? 0.45 : 1,
           position: 'relative',
-          bgcolor: 'background.paper',
+          bgcolor: isDark ? '#0B101A' : '#FFFFFF',
           border: `1px solid ${
             isSelected || isFocused
               ? theme.palette.primary.main
@@ -227,28 +230,32 @@ export function BoardView({
           }`,
           boxShadow:
             isSelected || isFocused
-              ? `0 0 0 1px ${theme.palette.primary.main}, 0 8px 20px ${alpha(
+              ? `0 0 0 1px ${theme.palette.primary.main}, 0 10px 24px -6px ${alpha(
                   theme.palette.primary.main,
-                  0.16
+                  0.26
                 )}`
-              : 'none',
-          transition:
-            'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease, box-shadow 140ms ease',
-          '&:hover': {
-            transform: 'translateY(-1.5px)',
-            borderColor: alpha(theme.palette.primary.main, 0.55),
+              : isDark
+              ? '0 4px 14px rgba(0, 0, 0, 0.35)'
+              : `0 2px 10px ${alpha('#050A14', 0.05)}`,
+          '@media (hover: hover) and (pointer: fine)': {
+            '&:hover': {
+              borderColor: alpha(theme.palette.primary.main, 0.55),
+              boxShadow: isDark
+                ? `0 12px 26px -8px rgba(0,0,0,0.65), 0 0 0 1px ${alpha('#007CFF', 0.25)}`
+                : `0 10px 24px -8px ${alpha('#007CFF', 0.16)}`,
+            },
           },
         }}
       >
         {/* Top Metadata Row */}
-        <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 0.75 }}>
-          <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
-            <TypeIcon type={issue.type} size={13} />
+        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 0.85, gap: 0.5 }}>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <TypeIcon type={issue.type} size={14} />
             <Typography
+              className="font-mono"
               sx={{
-                fontFamily: '"JetBrains Mono", monospace',
-                fontSize: '0.68rem',
-                fontWeight: 600,
+                fontSize: '0.69rem',
+                fontWeight: 700,
                 color: 'text.secondary',
               }}
             >
@@ -266,10 +273,10 @@ export function BoardView({
             )}
           </Stack>
 
-          <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', flexShrink: 0 }}>
             {issue.approvalStatus === 'pending' && (
               <Tooltip title="Aguarda aprovação de workflow">
-                <VerifiedUserRounded sx={{ fontSize: 13, color: '#F59E0B' }} />
+                <VerifiedUserRounded sx={{ fontSize: 14, color: '#FF9100' }} />
               </Tooltip>
             )}
             {issue.blockedBy && (
@@ -279,11 +286,11 @@ export function BoardView({
                   label={issue.blockedBy}
                   size="small"
                   sx={{
-                    height: 17,
-                    fontSize: '0.6rem',
+                    height: 18,
+                    fontSize: '0.61rem',
                     fontWeight: 700,
-                    bgcolor: alpha('#EF4444', 0.16),
-                    color: '#F87171',
+                    bgcolor: alpha('#FF3B5C', 0.16),
+                    color: '#FF3B5C',
                   }}
                 />
               </Tooltip>
@@ -292,45 +299,51 @@ export function BoardView({
               <Chip
                 label={`${issue.estimate}p`}
                 size="small"
+                className="font-mono"
                 sx={{
-                  height: 18,
-                  fontFamily: '"JetBrains Mono", monospace',
+                  height: 19,
                   fontSize: '0.64rem',
                   fontWeight: 700,
-                  bgcolor: alpha(theme.palette.primary.main, 0.12),
+                  bgcolor: alpha(theme.palette.primary.main, 0.13),
                   color: 'primary.main',
                 }}
               />
             )}
-            {/* Quick touch move button (always accessible on mobile or hover) */}
             <Tooltip title="Mover para outra coluna">
               <IconButton
                 size="small"
+                aria-label={`Mover ${issue.identifier}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   setQuickMoveMenu({ el: e.currentTarget, issue });
                 }}
-                sx={{ p: 0.3, color: 'text.secondary' }}
+                sx={{
+                  width: isMobile ? 34 : 26,
+                  height: isMobile ? 34 : 26,
+                  color: 'text.secondary',
+                  bgcolor: isMobile ? alpha(theme.palette.primary.main, 0.08) : 'transparent',
+                }}
               >
-                <SwapHorizRounded sx={{ fontSize: 15 }} />
+                <SwapHorizRounded sx={{ fontSize: isMobile ? 17 : 15 }} />
               </IconButton>
             </Tooltip>
           </Stack>
         </Stack>
 
-        {/* Epic Badge if linked */}
+        {/* Epic Badge */}
         {epicParent && (
-          <Box sx={{ mb: 0.6 }}>
+          <Box sx={{ mb: 0.7 }}>
             <Chip
               label={epicParent.title}
               size="small"
               sx={{
-                height: 17,
+                height: 18,
                 maxWidth: '100%',
                 fontSize: '0.62rem',
                 fontWeight: 700,
-                bgcolor: alpha('#A855F7', 0.16),
-                color: '#C084FC',
+                bgcolor: alpha(theme.palette.primary.main, 0.12),
+                color: 'primary.main',
+                border: `1px solid ${alpha(theme.palette.primary.main, 0.25)}`,
               }}
             />
           </Box>
@@ -341,9 +354,9 @@ export function BoardView({
           variant="body2"
           sx={{
             fontWeight: 600,
-            fontSize: density === 'compact' ? '0.79rem' : '0.84rem',
-            lineHeight: 1.38,
-            mb: 1.1,
+            fontSize: isMobile ? '0.9rem' : density === 'compact' ? '0.8rem' : '0.85rem',
+            lineHeight: 1.4,
+            mb: 1.15,
             color: issue.status === 'canceled' ? 'text.secondary' : 'text.primary',
             textDecoration: issue.status === 'canceled' ? 'line-through' : 'none',
             display: '-webkit-box',
@@ -355,9 +368,9 @@ export function BoardView({
           {issue.title}
         </Typography>
 
-        {/* Labels & Release Row */}
+        {/* Labels & Release */}
         {(issueLabels.length > 0 || release) && (
-          <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.5, mb: 1.1 }}>
+          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, mb: 1.15 }}>
             {release && (
               <Chip
                 label={release.name}
@@ -366,8 +379,8 @@ export function BoardView({
                   height: 18,
                   fontSize: '0.62rem',
                   fontWeight: 700,
-                  bgcolor: alpha('#10B981', 0.14),
-                  color: '#34D399',
+                  bgcolor: alpha('#00C853', 0.14),
+                  color: '#00C853',
                 }}
               />
             )}
@@ -378,7 +391,7 @@ export function BoardView({
                 size="small"
                 sx={{
                   height: 18,
-                  fontSize: '0.64rem',
+                  fontSize: '0.63rem',
                   fontWeight: 600,
                   bgcolor: alpha(l.color, 0.12),
                   color: l.color,
@@ -389,9 +402,9 @@ export function BoardView({
           </Stack>
         )}
 
-        {/* Card Footer: Priority, Subtasks, Comments, DueDate, Assignee */}
-        <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        {/* Footer */}
+        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', pt: 0.2 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <Tooltip title={`Prioridade: ${issue.priority}`}>
               <Box sx={{ display: 'inline-flex' }}>
                 <PriorityIcon priority={issue.priority} size={13} />
@@ -402,39 +415,31 @@ export function BoardView({
               <Stack
                 direction="row"
                 spacing={0.35}
-                sx={{ alignItems: "center",
-                  color:
-                    doneSubtasks === issue.subtasks.length
-                      ? 'success.main'
-                      : 'text.secondary',
+                sx={{
+                  alignItems: 'center',
+                  color: doneSubtasks === issue.subtasks.length ? 'success.main' : 'text.secondary',
                 }}
               >
                 <CheckBoxOutlined sx={{ fontSize: 13 }} />
-                <Typography
-                  sx={{
-                    fontFamily: '"JetBrains Mono", monospace',
-                    fontSize: '0.66rem',
-                    fontWeight: 600,
-                  }}
-                >
+                <Typography className="font-mono" sx={{ fontSize: '0.67rem', fontWeight: 600 }}>
                   {doneSubtasks}/{issue.subtasks.length}
                 </Typography>
               </Stack>
             )}
 
             {issue.comments.length > 0 && (
-              <Stack direction="row" spacing={0.3} sx={{ alignItems: "center", color: 'text.secondary' }}>
+              <Stack direction="row" spacing={0.3} sx={{ alignItems: 'center', color: 'text.secondary' }}>
                 <ChatBubbleOutlineRounded sx={{ fontSize: 12 }} />
-                <Typography sx={{ fontSize: '0.66rem', fontWeight: 600 }}>
+                <Typography className="font-mono" sx={{ fontSize: '0.66rem', fontWeight: 600 }}>
                   {issue.comments.length}
                 </Typography>
               </Stack>
             )}
 
             {issue.dueDate && (
-              <Stack direction="row" spacing={0.3} sx={{ alignItems: "center", color: 'text.secondary' }}>
+              <Stack direction="row" spacing={0.3} sx={{ alignItems: 'center', color: 'text.secondary' }}>
                 <CalendarTodayRounded sx={{ fontSize: 11 }} />
-                <Typography sx={{ fontSize: '0.65rem', fontWeight: 500 }}>
+                <Typography className="font-mono" sx={{ fontSize: '0.65rem', fontWeight: 500 }}>
                   {new Date(issue.dueDate).toLocaleDateString('pt-PT', {
                     day: '2-digit',
                     month: 'short',
@@ -448,10 +453,10 @@ export function BoardView({
             <Tooltip title={`${assignee.name} · ${assignee.roleTitle}`}>
               <Avatar
                 sx={{
-                  width: 21,
-                  height: 21,
+                  width: 22,
+                  height: 22,
                   fontSize: '0.6rem',
-                  fontWeight: 700,
+                  fontWeight: 800,
                   bgcolor: assignee.color,
                   color: '#FFFFFF',
                 }}
@@ -462,8 +467,8 @@ export function BoardView({
           ) : (
             <Box
               sx={{
-                width: 21,
-                height: 21,
+                width: 22,
+                height: 22,
                 borderRadius: '50%',
                 border: `1px dashed ${theme.palette.divider}`,
               }}
@@ -481,7 +486,8 @@ export function BoardView({
         gap: 1.75,
         overflowX: isMobile ? 'hidden' : 'auto',
         alignItems: 'stretch',
-        minHeight: swimlaneBy === 'none' ? 'calc(100vh - 165px)' : 220,
+        minHeight: swimlaneBy === 'none' ? (isMobile ? 'auto' : 'calc(100dvh - 165px)') : 220,
+        pb: 1,
       }}
     >
       {visibleColumns.map((col) => {
@@ -496,6 +502,7 @@ export function BoardView({
           activeProject?.wipLimits?.[col.value] ||
           (col.value === 'in_progress' ? 5 : col.value === 'in_review' ? 4 : undefined);
         const isOverWip = Boolean(wipLimit && colIssues.length > wipLimit);
+        const wipPct = wipLimit ? Math.min(100, Math.round((colIssues.length / wipLimit) * 100)) : 0;
 
         return (
           <Box
@@ -507,121 +514,157 @@ export function BoardView({
             onDragLeave={() => setDragOverStatus(null)}
             onDrop={(e) => handleDrop(e, col.value)}
             sx={{
-              width: isMobile ? '100%' : density === 'compact' ? 276 : 306,
+              width: isMobile ? '100%' : density === 'compact' ? 284 : 314,
               flexShrink: 0,
               display: 'flex',
               flexDirection: 'column',
-              borderRadius: 2.5,
+              borderRadius: 3,
+              overflow: 'hidden',
               bgcolor: isDragOver
-                ? alpha(theme.palette.primary.main, 0.08)
-                : alpha(theme.palette.text.primary, 0.02),
+                ? alpha(theme.palette.primary.main, 0.09)
+                : alpha(theme.palette.background.paper, isDark ? 0.72 : 0.9),
               border: `1px solid ${
                 isOverWip
-                  ? alpha('#EF4444', 0.65)
+                  ? alpha('#FF3B5C', 0.65)
                   : isDragOver
                   ? theme.palette.primary.main
                   : theme.palette.divider
               }`,
-              transition: 'border-color 140ms ease, background-color 140ms ease',
+              transition: 'border-color 150ms ease, background-color 150ms ease',
               maxHeight: '100%',
             }}
           >
             {/* Column Header */}
-            <Stack
-              direction="row"
-              sx={{ alignItems: "center", justifyContent: "space-between",
-                px: 1.5,
-                py: 1.15,
+            <Box
+              sx={{
+                position: 'relative',
                 borderBottom: `1px solid ${theme.palette.divider}`,
+                bgcolor: alpha(theme.palette.background.default, isDark ? 0.35 : 0.45),
               }}
             >
-              <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                <StatusIcon status={col.value} size={14} />
-                <Typography
-                  variant="subtitle2"
-                  sx={{ fontSize: '0.79rem', fontWeight: 700, letterSpacing: '-0.01em' }}
-                >
-                  {col.label}
-                </Typography>
-                <Chip
-                  label={wipLimit ? `${colIssues.length}/${wipLimit}` : colIssues.length}
-                  size="small"
-                  sx={{
-                    height: 19,
-                    fontSize: '0.67rem',
-                    fontFamily: '"JetBrains Mono", monospace',
-                    fontWeight: 700,
-                    bgcolor: isOverWip
-                      ? alpha('#EF4444', 0.2)
-                      : alpha(theme.palette.text.primary, 0.07),
-                    color: isOverWip ? '#F87171' : 'text.primary',
-                  }}
-                />
-                {isOverWip && (
-                  <Tooltip title={`Limite WIP excedido (${colIssues.length}/${wipLimit})`}>
-                    <WarningAmberRounded sx={{ fontSize: 15, color: '#EF4444' }} />
-                  </Tooltip>
-                )}
-              </Stack>
+              <Stack
+                direction="row"
+                sx={{
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  px: 1.5,
+                  py: 1.15,
+                }}
+              >
+                <Stack direction="row" spacing={0.9} sx={{ alignItems: 'center' }}>
+                  <StatusIcon status={col.value} size={15} />
+                  <Typography
+                    variant="subtitle2"
+                    sx={{ fontSize: '0.8rem', fontWeight: 800, letterSpacing: '-0.01em' }}
+                  >
+                    {col.label}
+                  </Typography>
+                  <Chip
+                    label={wipLimit ? `${colIssues.length}/${wipLimit}` : colIssues.length}
+                    size="small"
+                    className="font-mono"
+                    sx={{
+                      height: 19,
+                      fontSize: '0.67rem',
+                      fontWeight: 700,
+                      bgcolor: isOverWip
+                        ? alpha('#FF3B5C', 0.18)
+                        : alpha(theme.palette.text.primary, 0.07),
+                      color: isOverWip ? '#FF3B5C' : 'text.primary',
+                    }}
+                  />
+                  {isOverWip && (
+                    <Tooltip title={`Limite WIP excedido (${colIssues.length}/${wipLimit})`}>
+                      <WarningAmberRounded sx={{ fontSize: 15, color: '#FF3B5C' }} />
+                    </Tooltip>
+                  )}
+                </Stack>
 
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-                {totalPoints > 0 && (
-                  <Tooltip title="Total de story points na coluna">
-                    <Typography
-                      variant="caption"
+                <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                  {totalPoints > 0 && (
+                    <Tooltip title="Total de story points na coluna">
+                      <Typography
+                        variant="caption"
+                        className="font-mono"
+                        sx={{
+                          fontSize: '0.67rem',
+                          color: 'text.secondary',
+                          px: 0.6,
+                        }}
+                      >
+                        {totalPoints}p
+                      </Typography>
+                    </Tooltip>
+                  )}
+                  <Tooltip title={`Criar item em ${col.label}`}>
+                    <IconButton
+                      size="small"
+                      aria-label={`Criar item em ${col.label}`}
+                      onClick={() => onOpenCreateWithStatus(col.value)}
                       sx={{
-                        fontFamily: '"JetBrains Mono", monospace',
-                        fontSize: '0.67rem',
+                        width: isMobile ? 34 : 28,
+                        height: isMobile ? 34 : 28,
                         color: 'text.secondary',
-                        px: 0.6,
                       }}
                     >
-                      {totalPoints} pts
-                    </Typography>
+                      <AddRounded sx={{ fontSize: 17 }} />
+                    </IconButton>
                   </Tooltip>
-                )}
-                <Tooltip title={`Criar item em ${col.label}`}>
-                  <IconButton
-                    size="small"
-                    onClick={() => onOpenCreateWithStatus(col.value)}
-                    sx={{ p: 0.4, color: 'text.secondary' }}
-                  >
-                    <AddRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
+                </Stack>
               </Stack>
-            </Stack>
+
+              {/* WIP Capacity Bar */}
+              {wipLimit && (
+                <Box
+                  sx={{
+                    height: 2,
+                    width: '100%',
+                    bgcolor: alpha(theme.palette.divider, 0.4),
+                  }}
+                >
+                  <Box
+                    sx={{
+                      height: '100%',
+                      width: `${wipPct}%`,
+                      bgcolor: isOverWip ? '#FF3B5C' : col.color,
+                      transition: 'width 200ms var(--giro-ease-out), background-color 200ms ease',
+                    }}
+                  />
+                </Box>
+              )}
+            </Box>
 
             {/* Cards Stack */}
             <Box
               sx={{
                 flex: 1,
                 overflowY: 'auto',
-                p: 1,
+                p: 1.1,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: density === 'compact' ? 0.85 : 1.15,
+                gap: isMobile ? 1.15 : density === 'compact' ? 0.9 : 1.15,
               }}
             >
               {colIssues.length === 0 ? (
                 <Box
                   onClick={() => onOpenCreateWithStatus(col.value)}
                   sx={{
-                    py: 3.5,
+                    py: 4,
                     px: 2,
-                    borderRadius: 2,
+                    borderRadius: 2.5,
                     border: `1px dashed ${theme.palette.divider}`,
                     textAlign: 'center',
                     cursor: 'pointer',
                     color: 'text.secondary',
-                    transition: 'border-color 150ms ease, color 150ms ease',
+                    transition: 'border-color 150ms ease, color 150ms ease, background-color 150ms ease',
                     '&:hover': {
                       borderColor: theme.palette.primary.main,
                       color: 'primary.main',
+                      bgcolor: alpha(theme.palette.primary.main, 0.04),
                     },
                   }}
                 >
-                  <Typography variant="caption" sx={{ fontWeight: 500 }}>
+                  <Typography variant="caption" sx={{ fontWeight: 600 }}>
                     + Adicionar item em {col.label}
                   </Typography>
                 </Box>
@@ -646,13 +689,15 @@ export function BoardView({
         overflowY: 'auto',
       }}
     >
-      {/* Mobile Column Switcher Tabs */}
+      {/* Mobile Column Switcher Pills */}
       {isMobile && (
         <Paper
+          variant="outlined"
           sx={{
-            borderRadius: 2,
+            borderRadius: 2.5,
             overflow: 'hidden',
-            border: `1px solid ${theme.palette.divider}`,
+            bgcolor: 'background.paper',
+            flexShrink: 0,
           }}
         >
           <Tabs
@@ -661,13 +706,13 @@ export function BoardView({
             variant="scrollable"
             scrollButtons="auto"
             sx={{
-              minHeight: 40,
+              minHeight: 44,
               '& .MuiTab-root': {
-                minHeight: 40,
-                py: 0.5,
-                px: 1.4,
+                minHeight: 44,
+                py: 0.75,
+                px: 1.5,
                 textTransform: 'none',
-                fontSize: '0.76rem',
+                fontSize: '0.78rem',
                 fontWeight: 700,
               },
             }}
@@ -686,7 +731,6 @@ export function BoardView({
         </Paper>
       )}
 
-      {/* Render either single board or Swimlane rows */}
       {swimlaneBy === 'none' ? (
         renderColumnsGrid(issues)
       ) : (
@@ -696,10 +740,11 @@ export function BoardView({
             return (
               <Paper
                 key={lane.id}
+                variant="outlined"
                 sx={{
                   p: 1.5,
-                  borderRadius: 2.5,
-                  border: `1px solid ${theme.palette.divider}`,
+                  borderRadius: 3,
+                  bgcolor: 'background.paper',
                 }}
               >
                 <Stack
@@ -707,10 +752,17 @@ export function BoardView({
                   onClick={() =>
                     setCollapsedLanes((prev) => ({ ...prev, [lane.id]: !isCollapsed }))
                   }
-                  sx={{ alignItems: "center", justifyContent: "space-between", cursor: 'pointer', mb: isCollapsed ? 0 : 1.25, px: 0.5 }}
+                  sx={{
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                    mb: isCollapsed ? 0 : 1.25,
+                    px: 0.5,
+                    minHeight: 36,
+                  }}
                 >
-                  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                    <IconButton size="small" sx={{ p: 0.3 }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                    <IconButton size="small" sx={{ p: 0.3 }} aria-label="Expandir ou recolher raia">
                       {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
                     </IconButton>
                     <Typography sx={{ fontSize: '0.86rem', fontWeight: 800 }}>
@@ -719,11 +771,12 @@ export function BoardView({
                     <Chip
                       label={`${lane.items.length} itens`}
                       size="small"
-                      sx={{ height: 19, fontSize: '0.66rem', fontWeight: 700 }}
+                      className="font-mono"
+                      sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
                     />
                   </Stack>
                 </Stack>
-                <Collapse in={!isCollapsed} timeout="auto" unmountOnExit>
+                <Collapse in={!isCollapsed} timeout={180} unmountOnExit>
                   {renderColumnsGrid(lane.items)}
                 </Collapse>
               </Paper>
@@ -732,13 +785,16 @@ export function BoardView({
         </Stack>
       )}
 
-      {/* Quick Move Status Menu (Touch & Mobile friendly) */}
+      {/* Touch & Quick Move Status Menu */}
       <Menu
         anchorEl={quickMoveMenu?.el}
         open={Boolean(quickMoveMenu)}
         onClose={() => setQuickMoveMenu(null)}
       >
-        <Typography variant="caption" sx={{ px: 2, py: 0.5, display: 'block', fontWeight: 700, color: 'text.secondary' }}>
+        <Typography
+          variant="caption"
+          sx={{ px: 2, py: 0.6, display: 'block', fontWeight: 700, color: 'text.secondary' }}
+        >
           Mover {quickMoveMenu?.issue.identifier} para:
         </Typography>
         {ISSUE_STATUSES.map((s) => (
@@ -751,9 +807,9 @@ export function BoardView({
               }
               setQuickMoveMenu(null);
             }}
-            sx={{ fontSize: '0.8rem', gap: 1 }}
+            sx={{ fontSize: '0.82rem', gap: 1.25, minHeight: 40 }}
           >
-            <StatusIcon status={s.value} size={13} />
+            <StatusIcon status={s.value} size={14} />
             {s.label}
           </MenuItem>
         ))}

@@ -24,6 +24,7 @@ import {
   Typography,
   Zoom,
   alpha,
+  useMediaQuery,
   useTheme,
 } from '@mui/material';
 import {
@@ -671,6 +672,7 @@ export function SettingsModal({
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }) {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [tab, setTab] = useState<'themes' | 'account' | 'data'>('themes');
   const [nameDraft, setNameDraft] = useState(currentUser.name);
   const [roleDraft, setRoleDraft] = useState(currentUser.role || currentUser.roleTitle);
@@ -714,7 +716,7 @@ export function SettingsModal({
   if (!open) return null;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={onClose} fullScreen={isMobile} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <SettingsRounded color="primary" />

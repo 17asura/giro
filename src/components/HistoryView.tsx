@@ -54,11 +54,11 @@ const ENTITY_META: Record<AuditEntityType, { label: string; color: string; icon:
   sprint: { label: 'Sprint / Ciclo', color: '#00B8D9', icon: <RefreshRounded sx={{ fontSize: 15 }} /> },
   member: { label: 'Membro', color: '#00C853', icon: <GroupRounded sx={{ fontSize: 15 }} /> },
   invitation: { label: 'Convite', color: '#FF9100', icon: <MailOutlineRounded sx={{ fontSize: 15 }} /> },
-  release: { label: 'Versão / Release', color: '#10B981', icon: <LayersRounded sx={{ fontSize: 15 }} /> },
-  automation: { label: 'Automação', color: '#A855F7', icon: <RefreshRounded sx={{ fontSize: 15 }} /> },
-  form: { label: 'Formulário', color: '#06B6D4', icon: <AssignmentRounded sx={{ fontSize: 15 }} /> },
-  kb: { label: 'Base Conhecimento', color: '#F59E0B', icon: <FolderRounded sx={{ fontSize: 15 }} /> },
-  workflow: { label: 'Workflow', color: '#3B82F6', icon: <AccountTreeRounded sx={{ fontSize: 15 }} /> },
+  release: { label: 'Versão / Release', color: '#00C853', icon: <LayersRounded sx={{ fontSize: 15 }} /> },
+  automation: { label: 'Automação', color: '#4DA6FF', icon: <RefreshRounded sx={{ fontSize: 15 }} /> },
+  form: { label: 'Formulário', color: '#00B8D9', icon: <AssignmentRounded sx={{ fontSize: 15 }} /> },
+  kb: { label: 'Base Conhecimento', color: '#FF9100', icon: <FolderRounded sx={{ fontSize: 15 }} /> },
+  workflow: { label: 'Workflow', color: '#007CFF', icon: <AccountTreeRounded sx={{ fontSize: 15 }} /> },
 };
 
 function getInitials(name: string): string {
@@ -101,7 +101,6 @@ export function HistoryView({
     return names.join(' › ');
   }
 
-  // Unique actors present in the scoped audit logs
   const actors = useMemo(() => {
     const map = new Map<string, { id: string; name: string; email: string }>();
     for (const log of auditLogs) {
@@ -112,7 +111,6 @@ export function HistoryView({
     return [...map.values()];
   }, [auditLogs]);
 
-  // Elements inside the currently selected group (if scope is group or project inside a group)
   const activeGroupId =
     scope.type === 'group'
       ? scope.groupId || scope.id || null
@@ -166,25 +164,23 @@ export function HistoryView({
   return (
     <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 1.5, sm: 2.5, lg: 3.5 }, bgcolor: 'background.default' }}>
       <Stack spacing={2.5} sx={{ maxWidth: 1040, mx: 'auto' }}>
-        {/* Header */}
         <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
           <Box>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
               <GradientIcon>
                 <HistoryRounded />
               </GradientIcon>
               <Typography variant="h6" sx={{ fontWeight: 800 }}>
-                Histórico de Alterações do Projeto
+                Histórico de Alterações
               </Typography>
               <Chip size="small" label={filteredLogs.length} className="font-mono" color="primary" />
             </Stack>
-            <Typography variant="caption" color="text.secondary">
+            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.4, display: 'block' }}>
               Registo completo de cada alteração, elemento de grupo afetado e autor responsável.
             </Typography>
           </Box>
         </Stack>
 
-        {/* Group Elements Overview (when viewing a group or project inside a group) */}
         {activeGroupId && (groupElements.childGroups.length > 0 || groupElements.childProjects.length > 0) && (
           <Paper
             variant="outlined"
@@ -197,7 +193,7 @@ export function HistoryView({
           >
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25 }}>
               <AccountTreeRounded fontSize="small" color="primary" />
-              <Typography variant="caption" color="primary" sx={{ fontWeight: 700 }}>
+              <Typography variant="caption" color="primary" sx={{ fontWeight: 800 }}>
                 Elementos identificados neste Grupo ({groupElements.childGroups.length} grupo(s) ·{' '}
                 {groupElements.childProjects.length} projeto(s))
               </Typography>
@@ -230,12 +226,12 @@ export function HistoryView({
           </Paper>
         )}
 
-        {/* Filter Bar */}
         <Paper
           variant="outlined"
           sx={{
             p: 1.5,
             borderRadius: 3,
+            bgcolor: 'background.paper',
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
@@ -259,7 +255,7 @@ export function HistoryView({
             }}
           />
 
-          <FormControl size="small" sx={{ minWidth: { xs: '48%', sm: 175 } }}>
+          <FormControl size="small" sx={{ flex: { xs: 1, sm: '0 0 auto' }, minWidth: { xs: 140, sm: 175 } }}>
             <Select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)}>
               <MenuItem value="all">Elemento: Todos</MenuItem>
               <MenuItem value="issue">Itens / Tickets</MenuItem>
@@ -275,7 +271,7 @@ export function HistoryView({
             </Select>
           </FormControl>
 
-          <FormControl size="small" sx={{ minWidth: { xs: '48%', sm: 180 } }}>
+          <FormControl size="small" sx={{ flex: { xs: 1, sm: '0 0 auto' }, minWidth: { xs: 140, sm: 180 } }}>
             <Select value={actorFilter} onChange={(e) => setActorFilter(e.target.value)}>
               <MenuItem value="all">Autor: Todos</MenuItem>
               {actors.map((a) => (
@@ -287,9 +283,8 @@ export function HistoryView({
           </FormControl>
         </Paper>
 
-        {/* Audit Feed */}
         {filteredLogs.length === 0 ? (
-          <Paper variant="outlined" sx={{ p: 5, borderRadius: 3, textAlign: 'center' }}>
+          <Paper variant="outlined" sx={{ p: 5, borderRadius: 3, textAlign: 'center', bgcolor: 'background.paper' }}>
             <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
               Sem alterações registadas para os filtros selecionados.
             </Typography>
@@ -308,18 +303,18 @@ export function HistoryView({
                   key={log.id}
                   variant="outlined"
                   className="giro-card-enter"
-                  style={{ animationDelay: `${Math.min(idx * 18, 180)}ms` }}
+                  style={{ animationDelay: `${Math.min(idx * 16, 160)}ms` }}
                   sx={{
                     p: { xs: 1.5, sm: 2 },
                     borderRadius: 3,
+                    bgcolor: 'background.paper',
                     transition: 'border-color 150ms ease',
-                    '&:hover': {
-                      borderColor: alpha('#007CFF', 0.45),
+                    '@media (hover: hover) and (pointer: fine)': {
+                      '&:hover': { borderColor: alpha('#007CFF', 0.45) },
                     },
                   }}
                 >
                   <Stack spacing={1.1}>
-                    {/* Top Row: Author + Role + Timestamp */}
                     <Stack
                       direction="row"
                       sx={{
@@ -335,9 +330,9 @@ export function HistoryView({
                             width: 28,
                             height: 28,
                             fontSize: 11,
-                            fontWeight: 700,
-                            background: 'linear-gradient(135deg, #007CFF 0%, #004EC2 100%)',
-                            color: '#fff',
+                            fontWeight: 800,
+                            background: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
+                            color: '#FFFFFF',
                           }}
                         >
                           {getInitials(log.actorName)}
@@ -347,7 +342,7 @@ export function HistoryView({
                             <Typography variant="body2" sx={{ fontWeight: 700, fontSize: 13 }}>
                               {log.actorName}
                             </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>
+                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11, display: { xs: 'none', sm: 'inline' } }}>
                               ({log.actorEmail})
                             </Typography>
                             <Chip
@@ -371,18 +366,10 @@ export function HistoryView({
                       </Typography>
                     </Stack>
 
-                    {/* Middle Row: Group Hierarchy + Project + Entity + Summary */}
-                    <Stack
-                      direction="row"
-                      sx={{
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: 0.75,
-                      }}
-                    >
+                    <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
                       <Chip
                         size="small"
-                        icon={meta.icon as any}
+                        icon={meta.icon as React.ReactElement}
                         label={meta.label}
                         sx={{
                           height: 22,
@@ -432,7 +419,6 @@ export function HistoryView({
                       </Typography>
                     </Stack>
 
-                    {/* Bottom Row: Exact Before -> After Diffs */}
                     {log.changes && log.changes.length > 0 && (
                       <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75, pt: 0.25 }}>
                         {log.changes.map((c, cIdx) => (

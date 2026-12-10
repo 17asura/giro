@@ -103,7 +103,6 @@ export function ReportsView({
     }
   };
 
-  // Build SVG polyline points for Burndown chart
   const maxBurnPoints = Math.max(10, ...burndown.map((b) => Math.max(b.idealPoints, b.actualPoints)));
   const idealSvgPoints = burndown
     .map((pt, i) => {
@@ -119,14 +118,17 @@ export function ReportsView({
       return `${x},${y}`;
     })
     .join(' ');
+  const actualAreaPoints = `35,145 ${actualSvgPoints} 425,145`;
 
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 }, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
       {/* Header Banner */}
       <Paper
+        variant="outlined"
         sx={{
-          p: 2.2,
-          borderRadius: 2.5,
+          p: { xs: 1.75, md: 2.25 },
+          borderRadius: 3,
+          bgcolor: 'background.paper',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
@@ -134,7 +136,7 @@ export function ReportsView({
           gap: 1.5,
         }}
       >
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <Box
             sx={{
               width: 40,
@@ -150,10 +152,10 @@ export function ReportsView({
           </Box>
           <Box>
             <Typography variant="h6" sx={{ fontSize: '1.02rem', fontWeight: 800 }}>
-              Painéis & Relatórios Ágeis
+              Painéis &amp; Relatórios Ágeis
             </Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              Burndown, velocidade da equipa, fluxo cumulativo, tempo de ciclo, capacidade e deteção de riscos
+              Burndown, velocidade da equipa, fluxo cumulativo, tempo de ciclo e radar de riscos
             </Typography>
           </Box>
         </Stack>
@@ -164,35 +166,30 @@ export function ReportsView({
           startIcon={rovoLoading ? <CircularProgress size={14} color="inherit" /> : <AutoAwesomeRounded />}
           onClick={handleGenerateRovoReport}
           disabled={rovoLoading}
+          sx={{ minHeight: 38 }}
         >
           Diagnóstico Executivo Rovo IA
         </Button>
       </Paper>
 
-      {/* Rovo Executive Insight Card if active */}
       {rovoInsight && (
         <Paper
+          variant="outlined"
+          className="giro-card-enter"
           sx={{
-            p: 2,
-            borderRadius: 2.5,
-            border: `1px solid ${alpha(theme.palette.primary.main, 0.45)}`,
+            p: 2.25,
+            borderRadius: 3,
+            borderColor: alpha(theme.palette.primary.main, 0.45),
             bgcolor: alpha(theme.palette.primary.main, 0.07),
           }}
         >
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
             <AutoAwesomeRounded sx={{ fontSize: 18, color: 'primary.main' }} />
-            <Typography sx={{ fontSize: '0.84rem', fontWeight: 800 }}>
+            <Typography sx={{ fontSize: '0.86rem', fontWeight: 800 }}>
               Relatório Inteligente Rovo
             </Typography>
           </Stack>
-          <Typography
-            sx={{
-              fontSize: '0.8rem',
-              whiteSpace: 'pre-line',
-              color: 'text.primary',
-              lineHeight: 1.6,
-            }}
-          >
+          <Typography sx={{ fontSize: '0.82rem', whiteSpace: 'pre-line', color: 'text.primary', lineHeight: 1.6 }}>
             {rovoInsight}
           </Typography>
         </Paper>
@@ -206,12 +203,15 @@ export function ReportsView({
           gap: 1.5,
         }}
       >
-        <Paper sx={{ p: 2, borderRadius: 2.5 }}>
-          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase' }}>
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 800, textTransform: 'uppercase', fontSize: '0.66rem' }}>
             Saúde da Entrega
           </Typography>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "baseline", mt: 0.5 }}>
-            <Typography sx={{ fontSize: '1.65rem', fontWeight: 800, color: risks.healthScore >= 75 ? '#10B981' : '#F59E0B' }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mt: 0.75, flexWrap: 'wrap' }}>
+            <Typography
+              className="font-mono"
+              sx={{ fontSize: { xs: '1.45rem', md: '1.7rem' }, fontWeight: 800, color: risks.healthScore >= 75 ? '#00C853' : '#FF9100' }}
+            >
               {risks.healthScore}%
             </Typography>
             <Chip
@@ -222,50 +222,51 @@ export function ReportsView({
           </Stack>
         </Paper>
 
-        <Paper sx={{ p: 2, borderRadius: 2.5 }}>
-          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase' }}>
-            Story Points Entregues
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 800, textTransform: 'uppercase', fontSize: '0.66rem' }}>
+            Pontos Entregues
           </Typography>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "baseline", mt: 0.5 }}>
-            <Typography sx={{ fontSize: '1.65rem', fontWeight: 800 }}>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'baseline', mt: 0.75, flexWrap: 'wrap' }}>
+            <Typography className="font-mono" sx={{ fontSize: { xs: '1.45rem', md: '1.7rem' }, fontWeight: 800 }}>
               {completedPoints}
             </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              / {totalPoints} pts ({totalPoints > 0 ? Math.round((completedPoints / totalPoints) * 100) : 0}%)
+            <Typography variant="caption" className="font-mono" sx={{ color: 'text.secondary' }}>
+              / {totalPoints} pts
             </Typography>
           </Stack>
         </Paper>
 
-        <Paper sx={{ p: 2, borderRadius: 2.5 }}>
-          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase' }}>
-            Tempo de Ciclo Médio
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 800, textTransform: 'uppercase', fontSize: '0.66rem' }}>
+            Tempo de Ciclo
           </Typography>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "baseline", mt: 0.5 }}>
-            <Typography sx={{ fontSize: '1.65rem', fontWeight: 800, color: 'primary.main' }}>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'baseline', mt: 0.75, flexWrap: 'wrap' }}>
+            <Typography className="font-mono" sx={{ fontSize: { xs: '1.45rem', md: '1.7rem' }, fontWeight: 800, color: 'primary.main' }}>
               {risks.avgCycleTimeDays}d
             </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              Lead Time: {risks.avgLeadTimeDays}d
+            <Typography variant="caption" className="font-mono" sx={{ color: 'text.secondary' }}>
+              Lead: {risks.avgLeadTimeDays}d
             </Typography>
           </Stack>
         </Paper>
 
-        <Paper sx={{ p: 2, borderRadius: 2.5 }}>
-          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase' }}>
-            Bloqueios & Atrasos
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 800, textTransform: 'uppercase', fontSize: '0.66rem' }}>
+            Bloqueios &amp; Atrasos
           </Typography>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "baseline", mt: 0.5 }}>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'baseline', mt: 0.75, flexWrap: 'wrap' }}>
             <Typography
+              className="font-mono"
               sx={{
-                fontSize: '1.65rem',
+                fontSize: { xs: '1.45rem', md: '1.7rem' },
                 fontWeight: 800,
-                color: risks.blockedIssues.length + risks.overdueIssues.length > 0 ? '#EF4444' : '#10B981',
+                color: risks.blockedIssues.length + risks.overdueIssues.length > 0 ? '#FF3B5C' : '#00C853',
               }}
             >
               {risks.blockedIssues.length + risks.overdueIssues.length}
             </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {risks.blockedIssues.length} bloq · {risks.overdueIssues.length} atrasados
+            <Typography variant="caption" className="font-mono" sx={{ color: 'text.secondary' }}>
+              {risks.blockedIssues.length} bloq · {risks.overdueIssues.length} atr
             </Typography>
           </Stack>
         </Paper>
@@ -279,25 +280,27 @@ export function ReportsView({
           gap: 2,
         }}
       >
-        {/* Burndown Chart */}
-        <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 1.5 }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-              <TrendingDownRounded color="primary" fontSize="small" />
-              <Box>
-                <Typography sx={{ fontSize: '0.9rem', fontWeight: 800 }}>
-                  Gráfico de Burndown ({activeSprint?.name || 'Ciclo Atual'})
-                </Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                  Linha tracejada: ritmo ideal · Linha sólida: pontos restantes reais
-                </Typography>
-              </Box>
-            </Stack>
+        <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5 }}>
+            <TrendingDownRounded color="primary" fontSize="small" />
+            <Box>
+              <Typography sx={{ fontSize: '0.92rem', fontWeight: 800 }}>
+                Gráfico de Burndown ({activeSprint?.name || 'Ciclo Atual'})
+              </Typography>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                Tracejado: ritmo ideal · Sólido: pontos restantes reais
+              </Typography>
+            </Box>
           </Stack>
 
           <Box sx={{ width: '100%', overflowX: 'auto' }}>
-            <svg viewBox="0 0 450 175" width="100%" height="185">
-              {/* Grid lines */}
+            <svg viewBox="0 0 450 175" width="100%" height="190">
+              <defs>
+                <linearGradient id="giro-burn-area" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={theme.palette.primary.main} stopOpacity="0.28" />
+                  <stop offset="100%" stopColor={theme.palette.primary.main} stopOpacity="0" />
+                </linearGradient>
+              </defs>
               {[0, 0.25, 0.5, 0.75, 1].map((r, idx) => {
                 const y = 30 + r * 115;
                 const val = Math.round(maxBurnPoints * (1 - r));
@@ -319,24 +322,25 @@ export function ReportsView({
                 );
               })}
 
-              {/* Ideal trajectory */}
+              <polygon fill="url(#giro-burn-area)" points={actualAreaPoints} />
+
               <polyline
                 fill="none"
-                stroke="#94A3B8"
+                stroke="#98A6BE"
                 strokeWidth="2"
                 strokeDasharray="5 4"
                 points={idealSvgPoints}
               />
 
-              {/* Actual trajectory */}
               <polyline
                 fill="none"
                 stroke={theme.palette.primary.main}
                 strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
                 points={actualSvgPoints}
               />
 
-              {/* Data points & X labels */}
               {burndown.map((pt, i) => {
                 const x = 35 + (i / Math.max(1, burndown.length - 1)) * 390;
                 const y = 145 - (pt.actualPoints / maxBurnPoints) * 115;
@@ -353,13 +357,12 @@ export function ReportsView({
           </Box>
         </Paper>
 
-        {/* Team Velocity & Cumulative Flow */}
-        <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.5 }}>
+        <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5 }}>
             <SpeedRounded color="primary" fontSize="small" />
             <Box>
-              <Typography sx={{ fontSize: '0.9rem', fontWeight: 800 }}>
-                Velocidade por Sprint & Fluxo Cumulativo
+              <Typography sx={{ fontSize: '0.92rem', fontWeight: 800 }}>
+                Velocidade por Sprint &amp; Fluxo Cumulativo
               </Typography>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>
                 Story points planeados vs. concluídos e distribuição por estado
@@ -375,25 +378,19 @@ export function ReportsView({
             ) : (
               velocity.map((v) => (
                 <Box key={v.sprintId}>
-                  <Stack direction="row" sx={{ justifyContent: "space-between", mb: 0.4 }}>
-                    <Typography sx={{ fontSize: '0.78rem', fontWeight: 700 }}>
-                      {v.sprintName}
-                    </Typography>
-                    <Typography sx={{ fontSize: '0.74rem', color: 'text.secondary', fontWeight: 600 }}>
-                      {v.completedPoints} / {v.committedPoints} pts ({v.completionRate}%)
+                  <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.4 }}>
+                    <Typography sx={{ fontSize: '0.78rem', fontWeight: 700 }}>{v.sprintName}</Typography>
+                    <Typography className="font-mono" sx={{ fontSize: '0.74rem', color: 'text.secondary', fontWeight: 600 }}>
+                      {v.completedPoints}/{v.committedPoints} pts ({v.completionRate}%)
                     </Typography>
                   </Stack>
-                  <LinearProgress
-                    variant="determinate"
-                    value={Math.min(100, v.completionRate)}
-                    sx={{ height: 8, borderRadius: 4 }}
-                  />
+                  <LinearProgress variant="determinate" value={Math.min(100, v.completionRate)} sx={{ height: 8 }} />
                 </Box>
               ))
             )}
           </Stack>
 
-          <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, color: 'text.secondary', mb: 1, textTransform: 'uppercase' }}>
+          <Typography sx={{ fontSize: '0.74rem', fontWeight: 800, color: 'text.secondary', mb: 1, textTransform: 'uppercase' }}>
             Fluxo Cumulativo por Estado
           </Typography>
           <Stack direction="row" sx={{ height: 14, borderRadius: 2, overflow: 'hidden', mb: 1.2 }}>
@@ -413,7 +410,7 @@ export function ReportsView({
                 );
               })}
           </Stack>
-          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
             {distribution
               .filter((d) => d.count > 0)
               .map((d) => {
@@ -424,7 +421,7 @@ export function ReportsView({
                     label={`${d.label}: ${d.count}`}
                     size="small"
                     sx={{
-                      height: 20,
+                      height: 21,
                       fontSize: '0.67rem',
                       fontWeight: 700,
                       bgcolor: alpha(meta?.color || '#64748B', 0.16),
@@ -436,7 +433,7 @@ export function ReportsView({
         </Paper>
       </Box>
 
-      {/* Bottom Row: Team Capacity + Risk Radar */}
+      {/* Team Capacity + Risk Radar */}
       <Box
         sx={{
           display: 'grid',
@@ -444,10 +441,9 @@ export function ReportsView({
           gap: 2,
         }}
       >
-        {/* Team Capacity */}
-        <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-          <Typography sx={{ fontSize: '0.9rem', fontWeight: 800, mb: 1.5 }}>
-            Capacidade & Carga da Equipa
+        <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 1.5 }}>
+            Capacidade &amp; Carga da Equipa
           </Typography>
           <Stack spacing={1.2}>
             {capacity.map((cap) => {
@@ -457,8 +453,8 @@ export function ReportsView({
                 <Box
                   key={cap.userId}
                   sx={{
-                    p: 1.2,
-                    borderRadius: 2,
+                    p: 1.35,
+                    borderRadius: 2.5,
                     border: `1px solid ${theme.palette.divider}`,
                     display: 'flex',
                     alignItems: 'center',
@@ -467,32 +463,32 @@ export function ReportsView({
                 >
                   <Avatar
                     sx={{
-                      width: 30,
-                      height: 30,
+                      width: 32,
+                      height: 32,
                       fontSize: '0.72rem',
-                      fontWeight: 700,
+                      fontWeight: 800,
                       bgcolor: user?.color || 'primary.main',
                     }}
                   >
                     {user?.initials}
                   </Avatar>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
+                    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
                       <Typography sx={{ fontSize: '0.8rem', fontWeight: 700 }}>
                         {cap.userName}{' '}
                         <Typography component="span" sx={{ fontSize: '0.7rem', color: 'text.secondary' }}>
                           · {cap.roleTitle}
                         </Typography>
                       </Typography>
-                      <Typography sx={{ fontSize: '0.74rem', fontWeight: 700 }}>
-                        {cap.activeCount} ativos ({cap.activePoints} pts) · {cap.loggedHours}h registadas
+                      <Typography className="font-mono" sx={{ fontSize: '0.72rem', fontWeight: 700 }}>
+                        {cap.activeCount} ativos ({cap.activePoints}p) · {cap.loggedHours}h
                       </Typography>
                     </Stack>
                     <LinearProgress
                       variant="determinate"
                       value={Math.min(100, cap.utilizationPct)}
                       color={overloaded ? 'warning' : 'primary'}
-                      sx={{ height: 6, borderRadius: 3, mt: 0.6 }}
+                      sx={{ height: 6, mt: 0.7 }}
                     />
                   </Box>
                 </Box>
@@ -501,10 +497,9 @@ export function ReportsView({
           </Stack>
         </Paper>
 
-        {/* Risk & Governance Alerts */}
-        <Paper sx={{ p: 2.2, borderRadius: 2.5 }}>
-          <Typography sx={{ fontSize: '0.9rem', fontWeight: 800, mb: 1.5 }}>
-            Radar de Riscos & Controlo WIP
+        <Paper variant="outlined" sx={{ p: 2.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, mb: 1.5 }}>
+            Radar de Riscos &amp; Controlo WIP
           </Typography>
           <Stack spacing={1}>
             {risks.blockedIssues.map((item) => (
@@ -512,18 +507,18 @@ export function ReportsView({
                 key={`blk-${item.id}`}
                 onClick={() => onSelectIssue(item.id)}
                 sx={{
-                  p: 1.1,
-                  borderRadius: 1.5,
+                  p: 1.15,
+                  borderRadius: 2,
                   cursor: 'pointer',
-                  bgcolor: alpha('#EF4444', 0.1),
-                  border: `1px solid ${alpha('#EF4444', 0.35)}`,
+                  bgcolor: alpha('#FF3B5C', 0.1),
+                  border: `1px solid ${alpha('#FF3B5C', 0.35)}`,
                   display: 'flex',
                   alignItems: 'center',
                   gap: 1,
                 }}
               >
-                <WarningAmberRounded sx={{ fontSize: 16, color: '#EF4444' }} />
-                <Typography sx={{ fontSize: '0.76rem', fontWeight: 600, flex: 1 }}>
+                <WarningAmberRounded sx={{ fontSize: 16, color: '#FF3B5C' }} />
+                <Typography sx={{ fontSize: '0.77rem', fontWeight: 600, flex: 1 }}>
                   <strong>{item.identifier}</strong> bloqueado ({item.blockedBy || 'dependência'})
                 </Typography>
               </Box>
@@ -534,18 +529,18 @@ export function ReportsView({
                 key={`app-${item.id}`}
                 onClick={() => onSelectIssue(item.id)}
                 sx={{
-                  p: 1.1,
-                  borderRadius: 1.5,
+                  p: 1.15,
+                  borderRadius: 2,
                   cursor: 'pointer',
-                  bgcolor: alpha('#F59E0B', 0.1),
-                  border: `1px solid ${alpha('#F59E0B', 0.35)}`,
+                  bgcolor: alpha('#FF9100', 0.1),
+                  border: `1px solid ${alpha('#FF9100', 0.35)}`,
                   display: 'flex',
                   alignItems: 'center',
                   gap: 1,
                 }}
               >
-                <WarningAmberRounded sx={{ fontSize: 16, color: '#F59E0B' }} />
-                <Typography sx={{ fontSize: '0.76rem', fontWeight: 600, flex: 1 }}>
+                <WarningAmberRounded sx={{ fontSize: 16, color: '#FF9100' }} />
+                <Typography sx={{ fontSize: '0.77rem', fontWeight: 600, flex: 1 }}>
                   <strong>{item.identifier}</strong> aguarda aprovação de workflow
                 </Typography>
               </Box>
@@ -556,18 +551,18 @@ export function ReportsView({
                 key={`ovr-${item.id}`}
                 onClick={() => onSelectIssue(item.id)}
                 sx={{
-                  p: 1.1,
-                  borderRadius: 1.5,
+                  p: 1.15,
+                  borderRadius: 2,
                   cursor: 'pointer',
-                  bgcolor: alpha('#F97316', 0.1),
-                  border: `1px solid ${alpha('#F97316', 0.35)}`,
+                  bgcolor: alpha('#FF9100', 0.1),
+                  border: `1px solid ${alpha('#FF9100', 0.35)}`,
                   display: 'flex',
                   alignItems: 'center',
                   gap: 1,
                 }}
               >
-                <WarningAmberRounded sx={{ fontSize: 16, color: '#F97316' }} />
-                <Typography sx={{ fontSize: '0.76rem', fontWeight: 600, flex: 1 }}>
+                <WarningAmberRounded sx={{ fontSize: 16, color: '#FF9100' }} />
+                <Typography sx={{ fontSize: '0.77rem', fontWeight: 600, flex: 1 }}>
                   <strong>{item.identifier}</strong> ultrapassou o prazo ({item.dueDate})
                 </Typography>
               </Box>
@@ -576,9 +571,9 @@ export function ReportsView({
             {risks.blockedIssues.length === 0 &&
               risks.pendingApprovals.length === 0 &&
               risks.overdueIssues.length === 0 && (
-                <Stack direction="row" spacing={1} sx={{ alignItems: "center", p: 1.5, color: '#10B981' }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', p: 1.5, color: '#00C853' }}>
                   <CheckCircleRounded fontSize="small" />
-                  <Typography sx={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                  <Typography sx={{ fontSize: '0.8rem', fontWeight: 700 }}>
                     Nenhum bloqueio crítico, atraso ou aprovação pendente.
                   </Typography>
                 </Stack>

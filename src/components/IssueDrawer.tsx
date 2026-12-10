@@ -216,11 +216,12 @@ export function IssueDrawer({
       slotProps={{
         paper: {
           sx: {
-            width: { xs: '100%', sm: 590 },
+            width: { xs: '100%', sm: 600 },
             bgcolor: 'background.paper',
             backgroundImage: 'none',
             display: 'flex',
             flexDirection: 'column',
+            borderLeft: { xs: 'none', sm: `1px solid ${theme.palette.divider}` },
           },
         },
       }}
@@ -767,28 +768,30 @@ export function IssueDrawer({
               ))}
             </Stack>
 
-            <Stack direction="row" spacing={1}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <Select
                 size="small"
                 value={linkType}
                 onChange={(e) => setLinkType(e.target.value as IssueLink['type'])}
-                sx={{ fontSize: '0.76rem', minWidth: 140 }}
+                sx={{ fontSize: '0.78rem', minWidth: { xs: '100%', sm: 145 } }}
               >
                 <MenuItem value="blocks">Bloqueia</MenuItem>
                 <MenuItem value="is_blocked_by">Bloqueado por</MenuItem>
                 <MenuItem value="relates_to">Relacionado com</MenuItem>
                 <MenuItem value="duplicates">Duplica</MenuItem>
               </Select>
-              <TextField
-                size="small"
-                fullWidth
-                placeholder="Chave do item (ex: ENG-101)"
-                value={linkTargetKey}
-                onChange={(e) => setLinkTargetKey(e.target.value)}
-              />
-              <Button variant="outlined" size="small" onClick={handleAddLink}>
-                Ligar
-              </Button>
+              <Stack direction="row" spacing={1} sx={{ flex: 1 }}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  placeholder="Chave (ex: ENG-101)"
+                  value={linkTargetKey}
+                  onChange={(e) => setLinkTargetKey(e.target.value)}
+                />
+                <Button variant="outlined" size="small" onClick={handleAddLink} sx={{ flexShrink: 0 }}>
+                  Ligar
+                </Button>
+              </Stack>
             </Stack>
           </Box>
 
@@ -925,7 +928,7 @@ export function IssueDrawer({
               ))}
             </Stack>
 
-            <Stack direction="row" spacing={1}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <TextField
                 size="small"
                 fullWidth
@@ -933,7 +936,7 @@ export function IssueDrawer({
                 value={attachName}
                 onChange={(e) => setAttachName(e.target.value)}
               />
-              <Button variant="outlined" size="small" onClick={handleAddAttachment}>
+              <Button variant="outlined" size="small" onClick={handleAddAttachment} sx={{ flexShrink: 0, minHeight: 38 }}>
                 Anexar
               </Button>
             </Stack>

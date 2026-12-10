@@ -7,6 +7,7 @@ import {
   Paper,
   Stack,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
@@ -18,7 +19,7 @@ import {
 } from '@mui/icons-material';
 import type { Issue, ReleaseVersion, Sprint } from '../types';
 import { ISSUE_STATUSES } from '../types';
-import { PriorityIcon, TypeIcon } from './Icons';
+import { PriorityIcon, StatusIcon, TypeIcon } from './Icons';
 
 interface CalendarViewProps {
   issues: Issue[];
@@ -44,18 +45,18 @@ export function CalendarView({
   onSelectIssue,
 }: CalendarViewProps) {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const todayIso = useMemo(() => toIsoDate(new Date()), []);
+  const [selectedIso, setSelectedIso] = useState(todayIso);
   const [cursorDate, setCursorDate] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
 
-  const todayIso = useMemo(() => toIsoDate(new Date()), []);
-
   const calendarDays = useMemo(() => {
     const year = cursorDate.getFullYear();
     const month = cursorDate.getMonth();
     const firstDayOfMonth = new Date(year, month, 1);
-    // Monday-based index (0 = Mon, 6 = Sun)
     const startWeekday = (firstDayOfMonth.getDay() + 6) % 7;
     const gridStart = new Date(year, month, 1 - startWeekday);
 
@@ -92,7 +93,6 @@ export function CalendarView({
     issues.forEach((issue, idx) => {
       let targetIso = issue.dueDate || issue.startDate;
       if (!targetIso) {
-        // Assign deterministic date in current month for unscheduled items so calendar stays rich
         const fallbackDay = ((idx * 3 + 4) % 26) + 1;
         targetIso = toIsoDate(new Date(cursorDate.getFullYear(), cursorDate.getMonth(), fallbackDay));
       }
@@ -118,13 +118,17 @@ export function CalendarView({
     year: 'numeric',
   });
 
+  const activeMobileBucket = itemsByDate[selectedIso];
+
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 }, height: '100%', display: 'flex', flexDirection: 'column', gap: 2 }}>
       {/* Header */}
       <Paper
+        variant="outlined"
         sx={{
-          p: 2,
-          borderRadius: 2.5,
+          p: { xs: 1.75, md: 2 },
+          borderRadius: 3,
+          bgcolor: 'background.paper',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
@@ -132,7 +136,7 @@ export function CalendarView({
           gap: 1.5,
         }}
       >
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <Box
             sx={{
               width: 38,
@@ -148,15 +152,15 @@ export function CalendarView({
           </Box>
           <Box>
             <Typography variant="h6" sx={{ fontSize: '1rem', fontWeight: 800, textTransform: 'capitalize' }}>
-              Calendário de Entregas — {monthTitle}
+              Calendário — {monthTitle}
             </Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              Prazos de itens, janelas de sprints e datas de lançamento de versões
+              Prazos de itens, janelas de sprints e lançamentos
             </Typography>
           </Box>
         </Stack>
 
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Button
             size="small"
             variant="outlined"
@@ -164,210 +168,342 @@ export function CalendarView({
             onClick={() => {
               const now = new Date();
               setCursorDate(new Date(now.getFullYear(), now.getMonth(), 1));
+              setSelectedIso(todayIso);
             }}
           >
             Hoje
           </Button>
           <IconButton
             size="small"
-            onClick={() =>
-              setCursorDate((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))
-            }
+            aria-label="Mês anterior"
+            onClick={() => setCursorDate((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))}
           >
             <ChevronLeftRounded />
           </IconButton>
           <IconButton
             size="small"
-            onClick={() =>
-              setCursorDate((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))
-            }
+            aria-label="Próximo mês"
+            onClick={() => setCursorDate((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))}
           >
             <ChevronRightRounded />
           </IconButton>
         </Stack>
       </Paper>
 
-      {/* Calendar Grid */}
-      <Paper
-        sx={{
-          flex: 1,
-          borderRadius: 2.5,
-          overflow: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          minHeight: 420,
-        }}
-      >
-        <Box sx={{ minWidth: 740, flex: 1, display: 'flex', flexDirection: 'column' }}>
-          {/* Weekday Bar */}
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(7, 1fr)',
-              borderBottom: `1px solid ${theme.palette.divider}`,
-              bgcolor: alpha(theme.palette.background.default, 0.45),
-            }}
-          >
-            {WEEKDAYS.map((wd) => (
-              <Box key={wd} sx={{ py: 1, px: 1.5, textAlign: 'center' }}>
-                <Typography sx={{ fontSize: '0.73rem', fontWeight: 700, color: 'text.secondary', textTransform: 'uppercase' }}>
+      {/* Mobile Native Compact Grid + Selected Day Agenda */}
+      {isMobile ? (
+        <Stack spacing={2} sx={{ pb: 3 }}>
+          <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 3, bgcolor: 'background.paper' }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', mb: 0.75 }}>
+              {WEEKDAYS.map((wd) => (
+                <Typography key={wd} align="center" sx={{ fontSize: '0.67rem', fontWeight: 800, color: 'text.secondary' }}>
                   {wd}
                 </Typography>
-              </Box>
-            ))}
-          </Box>
-
-          {/* 5-week Matrix */}
-          <Box
-            sx={{
-              flex: 1,
-              display: 'grid',
-              gridTemplateColumns: 'repeat(7, 1fr)',
-              gridTemplateRows: 'repeat(5, minmax(105px, 1fr))',
-            }}
-          >
-            {calendarDays.map((day) => {
-              const bucket = itemsByDate[day.iso];
-              const isToday = day.iso === todayIso;
-
-              return (
-                <Box
-                  key={day.iso}
-                  sx={{
-                    p: 1,
-                    borderRight: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
-                    borderBottom: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
-                    bgcolor: isToday
-                      ? alpha(theme.palette.primary.main, 0.07)
-                      : day.inMonth
-                      ? 'transparent'
-                      : alpha(theme.palette.background.default, 0.35),
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 0.5,
-                    overflow: 'hidden',
-                  }}
-                >
-                  <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
-                    <Box
-                      sx={{
-                        width: 24,
-                        height: 24,
-                        borderRadius: '50%',
-                        display: 'grid',
-                        placeItems: 'center',
-                        bgcolor: isToday ? 'primary.main' : 'transparent',
-                        color: isToday ? 'primary.contrastText' : day.inMonth ? 'text.primary' : 'text.disabled',
-                        fontSize: '0.74rem',
-                        fontWeight: isToday ? 800 : 600,
-                      }}
-                    >
+              ))}
+            </Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
+              {calendarDays.map((day) => {
+                const bucket = itemsByDate[day.iso];
+                const hasEvents =
+                  Boolean(bucket?.issues.length) ||
+                  Boolean(bucket?.releases.length) ||
+                  Boolean(bucket?.sprintsStarting.length) ||
+                  Boolean(bucket?.sprintsEnding.length);
+                const selected = day.iso === selectedIso;
+                const isToday = day.iso === todayIso;
+                return (
+                  <Box
+                    key={day.iso}
+                    onClick={() => setSelectedIso(day.iso)}
+                    sx={{
+                      height: 44,
+                      borderRadius: 2,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 0.35,
+                      bgcolor: selected
+                        ? 'primary.main'
+                        : isToday
+                        ? alpha(theme.palette.primary.main, 0.14)
+                        : 'transparent',
+                      color: selected ? '#FFFFFF' : day.inMonth ? 'text.primary' : 'text.disabled',
+                      border: `1px solid ${selected ? theme.palette.primary.main : 'transparent'}`,
+                    }}
+                  >
+                    <Typography className="font-mono" sx={{ fontSize: '0.75rem', fontWeight: selected || isToday ? 800 : 600 }}>
                       {day.date.getDate()}
-                    </Box>
-
-                    {bucket?.releases.map((rel) => (
-                      <Chip
-                        key={rel.id}
-                        icon={<FlagRounded sx={{ fontSize: '11px !important' }} />}
-                        label={rel.name}
-                        size="small"
+                    </Typography>
+                    {hasEvents && (
+                      <Box
                         sx={{
-                          height: 18,
-                          fontSize: '0.62rem',
-                          fontWeight: 700,
-                          bgcolor: alpha('#10B981', 0.18),
-                          color: '#34D399',
+                          width: 5,
+                          height: 5,
+                          borderRadius: '50%',
+                          bgcolor: selected ? '#FFFFFF' : 'primary.main',
                         }}
                       />
-                    ))}
-                  </Stack>
+                    )}
+                  </Box>
+                );
+              })}
+            </Box>
+          </Paper>
 
-                  {/* Sprints markers */}
-                  {bucket?.sprintsStarting.map((sp) => (
-                    <Box
-                      key={`start-${sp.id}`}
-                      sx={{
-                        px: 0.8,
-                        py: 0.25,
-                        borderRadius: 1,
-                        bgcolor: alpha('#A855F7', 0.16),
-                        fontSize: '0.64rem',
-                        fontWeight: 700,
-                        color: '#C084FC',
-                      }}
-                    >
-                      Início: {sp.name}
-                    </Box>
-                  ))}
-                  {bucket?.sprintsEnding.map((sp) => (
-                    <Box
-                      key={`end-${sp.id}`}
-                      sx={{
-                        px: 0.8,
-                        py: 0.25,
-                        borderRadius: 1,
-                        bgcolor: alpha('#F59E0B', 0.16),
-                        fontSize: '0.64rem',
-                        fontWeight: 700,
-                        color: '#FBBF24',
-                      }}
-                    >
-                      Fim: {sp.name}
-                    </Box>
-                  ))}
+          <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 3, bgcolor: 'background.paper' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1.25 }}>
+              Agenda de {new Date(selectedIso).toLocaleDateString('pt-PT', { day: '2-digit', month: 'long' })}
+            </Typography>
 
-                  {/* Issues in cell */}
-                  <Stack spacing={0.4} sx={{ overflowY: 'auto', pr: 0.2 }}>
-                    {bucket?.issues.slice(0, 3).map((issue) => {
-                      const statusMeta = ISSUE_STATUSES.find((s) => s.value === issue.status);
-                      return (
-                        <Box
-                          key={issue.id}
-                          onClick={() => onSelectIssue(issue.id)}
+            {!activeMobileBucket ||
+            (activeMobileBucket.issues.length === 0 &&
+              activeMobileBucket.releases.length === 0 &&
+              activeMobileBucket.sprintsStarting.length === 0 &&
+              activeMobileBucket.sprintsEnding.length === 0) ? (
+              <Typography variant="caption" color="text.secondary">
+                Sem entregas, sprints ou releases agendadas para este dia.
+              </Typography>
+            ) : (
+              <Stack spacing={1}>
+                {activeMobileBucket.releases.map((rel) => (
+                  <Chip
+                    key={rel.id}
+                    icon={<FlagRounded sx={{ fontSize: '14px !important' }} />}
+                    label={`Release ${rel.name}`}
+                    sx={{ alignSelf: 'flex-start', bgcolor: alpha('#00C853', 0.16), color: '#00C853', fontWeight: 700 }}
+                  />
+                ))}
+                {activeMobileBucket.sprintsStarting.map((sp) => (
+                  <Chip
+                    key={`ms-${sp.id}`}
+                    label={`Início do ciclo: ${sp.name}`}
+                    sx={{ alignSelf: 'flex-start', bgcolor: alpha('#007CFF', 0.16), color: 'primary.main', fontWeight: 700 }}
+                  />
+                ))}
+                {activeMobileBucket.sprintsEnding.map((sp) => (
+                  <Chip
+                    key={`me-${sp.id}`}
+                    label={`Fim do ciclo: ${sp.name}`}
+                    sx={{ alignSelf: 'flex-start', bgcolor: alpha('#FF9100', 0.16), color: '#FF9100', fontWeight: 700 }}
+                  />
+                ))}
+                {activeMobileBucket.issues.map((issue) => (
+                  <Box
+                    key={issue.id}
+                    onClick={() => onSelectIssue(issue.id)}
+                    sx={{
+                      p: 1.25,
+                      borderRadius: 2,
+                      cursor: 'pointer',
+                      border: `1px solid ${theme.palette.divider}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 1,
+                    }}
+                  >
+                    <TypeIcon type={issue.type} size={14} />
+                    <StatusIcon status={issue.status} size={14} />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography sx={{ fontSize: '0.82rem', fontWeight: 700 }} noWrap>
+                        {issue.title}
+                      </Typography>
+                      <Typography variant="caption" className="font-mono" color="text.secondary">
+                        {issue.identifier}
+                      </Typography>
+                    </Box>
+                    <PriorityIcon priority={issue.priority} size={13} />
+                  </Box>
+                ))}
+              </Stack>
+            )}
+          </Paper>
+        </Stack>
+      ) : (
+        /* Desktop 7-Column Calendar Matrix */
+        <Paper
+          variant="outlined"
+          sx={{
+            flex: 1,
+            borderRadius: 3,
+            overflow: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            minHeight: 420,
+            bgcolor: 'background.paper',
+          }}
+        >
+          <Box sx={{ minWidth: 740, flex: 1, display: 'flex', flexDirection: 'column' }}>
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(7, 1fr)',
+                borderBottom: `1px solid ${theme.palette.divider}`,
+                bgcolor: alpha(theme.palette.background.default, 0.5),
+              }}
+            >
+              {WEEKDAYS.map((wd) => (
+                <Box key={wd} sx={{ py: 1, px: 1.5, textAlign: 'center' }}>
+                  <Typography sx={{ fontSize: '0.73rem', fontWeight: 800, color: 'text.secondary', textTransform: 'uppercase' }}>
+                    {wd}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+
+            <Box
+              sx={{
+                flex: 1,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(7, 1fr)',
+                gridTemplateRows: 'repeat(5, minmax(105px, 1fr))',
+              }}
+            >
+              {calendarDays.map((day) => {
+                const bucket = itemsByDate[day.iso];
+                const isToday = day.iso === todayIso;
+
+                return (
+                  <Box
+                    key={day.iso}
+                    sx={{
+                      p: 1,
+                      borderRight: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
+                      borderBottom: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
+                      bgcolor: isToday
+                        ? alpha(theme.palette.primary.main, 0.08)
+                        : day.inMonth
+                        ? 'transparent'
+                        : alpha(theme.palette.background.default, 0.35),
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 0.5,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Box
+                        className="font-mono"
+                        sx={{
+                          width: 24,
+                          height: 24,
+                          borderRadius: '50%',
+                          display: 'grid',
+                          placeItems: 'center',
+                          bgcolor: isToday ? 'primary.main' : 'transparent',
+                          color: isToday ? 'primary.contrastText' : day.inMonth ? 'text.primary' : 'text.disabled',
+                          fontSize: '0.74rem',
+                          fontWeight: isToday ? 800 : 600,
+                        }}
+                      >
+                        {day.date.getDate()}
+                      </Box>
+
+                      {bucket?.releases.map((rel) => (
+                        <Chip
+                          key={rel.id}
+                          icon={<FlagRounded sx={{ fontSize: '11px !important' }} />}
+                          label={rel.name}
+                          size="small"
                           sx={{
-                            px: 0.75,
-                            py: 0.35,
-                            borderRadius: 1,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 0.5,
-                            bgcolor: alpha(statusMeta?.color || theme.palette.primary.main, 0.15),
-                            borderLeft: `3px solid ${statusMeta?.color || theme.palette.primary.main}`,
-                            '&:hover': {
-                              bgcolor: alpha(statusMeta?.color || theme.palette.primary.main, 0.26),
-                            },
+                            height: 18,
+                            fontSize: '0.62rem',
+                            fontWeight: 700,
+                            bgcolor: alpha('#00C853', 0.16),
+                            color: '#00C853',
                           }}
-                        >
-                          <TypeIcon type={issue.type} size={11} />
-                          <Typography
+                        />
+                      ))}
+                    </Stack>
+
+                    {bucket?.sprintsStarting.map((sp) => (
+                      <Box
+                        key={`start-${sp.id}`}
+                        sx={{
+                          px: 0.8,
+                          py: 0.25,
+                          borderRadius: 1,
+                          bgcolor: alpha('#007CFF', 0.16),
+                          fontSize: '0.64rem',
+                          fontWeight: 700,
+                          color: 'primary.main',
+                        }}
+                      >
+                        Início: {sp.name}
+                      </Box>
+                    ))}
+                    {bucket?.sprintsEnding.map((sp) => (
+                      <Box
+                        key={`end-${sp.id}`}
+                        sx={{
+                          px: 0.8,
+                          py: 0.25,
+                          borderRadius: 1,
+                          bgcolor: alpha('#FF9100', 0.16),
+                          fontSize: '0.64rem',
+                          fontWeight: 700,
+                          color: '#FF9100',
+                        }}
+                      >
+                        Fim: {sp.name}
+                      </Box>
+                    ))}
+
+                    <Stack spacing={0.4} sx={{ overflowY: 'auto', pr: 0.2 }}>
+                      {bucket?.issues.slice(0, 3).map((issue) => {
+                        const statusMeta = ISSUE_STATUSES.find((s) => s.value === issue.status);
+                        return (
+                          <Box
+                            key={issue.id}
+                            onClick={() => onSelectIssue(issue.id)}
                             sx={{
-                              fontSize: '0.68rem',
-                              fontWeight: 600,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                              flex: 1,
+                              px: 0.75,
+                              py: 0.35,
+                              borderRadius: 1,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 0.5,
+                              bgcolor: alpha(statusMeta?.color || theme.palette.primary.main, 0.14),
+                              borderLeft: `3px solid ${statusMeta?.color || theme.palette.primary.main}`,
+                              '@media (hover: hover) and (pointer: fine)': {
+                                '&:hover': {
+                                  bgcolor: alpha(statusMeta?.color || theme.palette.primary.main, 0.25),
+                                },
+                              },
                             }}
                           >
-                            {issue.identifier} {issue.title}
-                          </Typography>
-                          <PriorityIcon priority={issue.priority} size={11} />
-                        </Box>
-                      );
-                    })}
-                    {(bucket?.issues.length || 0) > 3 && (
-                      <Typography sx={{ fontSize: '0.64rem', fontWeight: 700, color: 'text.secondary', pl: 0.5 }}>
-                        +{(bucket?.issues.length || 0) - 3} mais
-                      </Typography>
-                    )}
-                  </Stack>
-                </Box>
-              );
-            })}
+                            <TypeIcon type={issue.type} size={11} />
+                            <Typography
+                              sx={{
+                                fontSize: '0.68rem',
+                                fontWeight: 600,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                                flex: 1,
+                              }}
+                            >
+                              {issue.identifier} {issue.title}
+                            </Typography>
+                            <PriorityIcon priority={issue.priority} size={11} />
+                          </Box>
+                        );
+                      })}
+                      {(bucket?.issues.length || 0) > 3 && (
+                        <Typography sx={{ fontSize: '0.64rem', fontWeight: 700, color: 'text.secondary', pl: 0.5 }}>
+                          +{(bucket?.issues.length || 0) - 3} mais
+                        </Typography>
+                      )}
+                    </Stack>
+                  </Box>
+                );
+              })}
+            </Box>
           </Box>
-        </Box>
-      </Paper>
+        </Paper>
+      )}
     </Box>
   );
 }

@@ -5,16 +5,19 @@ import {
   Button,
   Chip,
   IconButton,
+  LinearProgress,
   Paper,
   Stack,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   AddRounded,
+  CalendarTodayRounded,
   ExpandLessRounded,
   ExpandMoreRounded,
   FlagRounded,
@@ -117,7 +120,6 @@ function getIssueDateSpan(issue: Issue, index: number): { startMs: number; endMs
     return { startMs: parsedStart, endMs: parsedStart + durationDays * 86400000 };
   }
 
-  // Fallback deterministic window based on order/index
   const offsetDays = ((index % 5) - 1) * 4;
   const durationDays = issue.type === 'epic' ? 24 : Math.max(5, (issue.estimate || 3) * 2);
   const start = nowMs + offsetDays * 86400000;
@@ -132,6 +134,7 @@ export function RoadmapView({
   onOpenCreate,
 }: RoadmapViewProps) {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [scale, setScale] = useState<ZoomScale>('weeks');
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const [collapsedEpics, setCollapsedEpics] = useState<Record<string, boolean>>({});
@@ -171,7 +174,7 @@ export function RoadmapView({
     const widthPct = Math.max(5, rightPct - leftPct);
 
     const statusMeta = ISSUE_STATUSES.find((s) => s.value === issue.status);
-    const barColor = isEpic ? '#A855F7' : statusMeta?.color || theme.palette.primary.main;
+    const barColor = isEpic ? theme.palette.primary.main : statusMeta?.color || theme.palette.primary.main;
     const hasDependency = Boolean(issue.blockedBy) || (issue.links && issue.links.length > 0);
 
     return (
@@ -187,32 +190,26 @@ export function RoadmapView({
             top: isEpic ? 9 : 10,
             height: isEpic ? 24 : 20,
             borderRadius: isEpic ? 1.5 : 1,
-             px: 1,
+            px: 1,
             display: 'flex',
             alignItems: 'center',
             gap: 0.75,
             cursor: 'pointer',
-            bgcolor: alpha(barColor, isEpic ? 0.26 : 0.2),
-            border: `1px solid ${alpha(barColor, 0.65)}`,
+            bgcolor: alpha(barColor, isEpic ? 0.25 : 0.18),
+            border: `1px solid ${alpha(barColor, 0.68)}`,
             boxShadow: isEpic ? `0 4px 12px ${alpha(barColor, 0.2)}` : 'none',
             overflow: 'hidden',
             whiteSpace: 'nowrap',
             transition: 'transform 140ms ease, background-color 140ms ease',
-            '&:hover': {
-              transform: 'translateY(-1px)',
-              bgcolor: alpha(barColor, 0.35),
+            '@media (hover: hover) and (pointer: fine)': {
+              '&:hover': {
+                transform: 'translateY(-1px)',
+                bgcolor: alpha(barColor, 0.34),
+              },
             },
           }}
         >
-          <Box
-            sx={{
-              width: 6,
-              height: 6,
-              borderRadius: '50%',
-              bgcolor: barColor,
-              flexShrink: 0,
-            }}
-          />
+          <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: barColor, flexShrink: 0 }} />
           <Typography
             sx={{
               fontSize: '0.7rem',
@@ -233,8 +230,8 @@ export function RoadmapView({
                 height: 15,
                 fontSize: '0.6rem',
                 fontWeight: 700,
-                bgcolor: alpha('#EF4444', 0.22),
-                color: '#F87171',
+                bgcolor: alpha('#FF3B5C', 0.2),
+                color: '#FF3B5C',
                 ml: 'auto',
               }}
             />
@@ -248,9 +245,11 @@ export function RoadmapView({
     <Box sx={{ p: { xs: 1.5, md: 3 }, height: '100%', display: 'flex', flexDirection: 'column', gap: 2 }}>
       {/* Header Toolbar */}
       <Paper
+        variant="outlined"
         sx={{
-          p: 2,
-          borderRadius: 2.5,
+          p: { xs: 1.75, md: 2 },
+          borderRadius: 3,
+          bgcolor: 'background.paper',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
@@ -258,7 +257,7 @@ export function RoadmapView({
           gap: 1.5,
         }}
       >
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <Box
             sx={{
               width: 38,
@@ -274,15 +273,15 @@ export function RoadmapView({
           </Box>
           <Box>
             <Typography variant="h6" sx={{ fontSize: '1rem', fontWeight: 800 }}>
-              Cronograma & Roadmap Estratégico
+              Cronograma &amp; Roadmap Estratégico
             </Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              Planeamento de épicos, entregas de versões e mapeamento visual de dependências
+              Planeamento de épicos, entregas de versões e mapeamento de dependências
             </Typography>
           </Box>
         </Stack>
 
-        <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <Chip
             label={showDependenciesOnly ? 'Filtro: Com Dependências' : 'Mostrar Dependências'}
             icon={<LinkRounded sx={{ fontSize: '15px !important' }} />}
@@ -293,32 +292,29 @@ export function RoadmapView({
             sx={{ fontWeight: 600 }}
           />
 
-          <ToggleButtonGroup
-            size="small"
-            exclusive
-            value={scale}
-            onChange={(_, val) => val && setScale(val)}
-            sx={{
-              '& .MuiToggleButton-root': {
-                px: 1.4,
-                py: 0.4,
-                fontSize: '0.74rem',
-                fontWeight: 700,
-                textTransform: 'none',
-              },
-            }}
-          >
-            <ToggleButton value="weeks">Semanas</ToggleButton>
-            <ToggleButton value="months">Meses</ToggleButton>
-            <ToggleButton value="quarters">Trimestres</ToggleButton>
-          </ToggleButtonGroup>
+          {!isMobile && (
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={scale}
+              onChange={(_, val) => val && setScale(val)}
+              sx={{
+                '& .MuiToggleButton-root': {
+                  px: 1.4,
+                  py: 0.4,
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  textTransform: 'none',
+                },
+              }}
+            >
+              <ToggleButton value="weeks">Semanas</ToggleButton>
+              <ToggleButton value="months">Meses</ToggleButton>
+              <ToggleButton value="quarters">Trimestres</ToggleButton>
+            </ToggleButtonGroup>
+          )}
 
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<AddRounded />}
-            onClick={onOpenCreate}
-          >
+          <Button size="small" variant="contained" startIcon={<AddRounded />} onClick={onOpenCreate}>
             Novo Épico / Item
           </Button>
         </Stack>
@@ -326,7 +322,7 @@ export function RoadmapView({
 
       {/* Releases Milestone Strip */}
       {releases.length > 0 && (
-        <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', pb: 0.5 }}>
+        <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', pb: 0.5, flexShrink: 0 }}>
           {releases.map((rel) => (
             <Chip
               key={rel.id}
@@ -337,7 +333,7 @@ export function RoadmapView({
                 fontWeight: 600,
                 bgcolor:
                   rel.status === 'released'
-                    ? alpha('#10B981', 0.14)
+                    ? alpha('#00C853', 0.14)
                     : alpha(theme.palette.primary.main, 0.12),
                 border: `1px solid ${alpha(theme.palette.primary.main, 0.25)}`,
               }}
@@ -346,282 +342,390 @@ export function RoadmapView({
         </Stack>
       )}
 
-      {/* Main Gantt Matrix */}
-      <Paper
-        sx={{
-          flex: 1,
-          borderRadius: 2.5,
-          overflow: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          minHeight: 380,
-        }}
-      >
-        <Box sx={{ minWidth: 860, flex: 1, display: 'flex', flexDirection: 'column' }}>
-          {/* Timeline Column Header */}
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: '310px 1fr',
-              borderBottom: `1px solid ${theme.palette.divider}`,
-              bgcolor: alpha(theme.palette.background.default, 0.5),
-              position: 'sticky',
-              top: 0,
-              zIndex: 4,
-            }}
-          >
-            <Box sx={{ p: 1.5, borderRight: `1px solid ${theme.palette.divider}` }}>
-              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: 'text.secondary' }}>
-                Hierarquia (Épicos → Histórias & Tarefas)
-              </Typography>
-            </Box>
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: `repeat(${columns.length}, 1fr)`,
-                position: 'relative',
-              }}
-            >
-              {columns.map((col) => (
+      {/* Mobile Native Strategic Roadmap Cards */}
+      {isMobile ? (
+        <Stack spacing={1.5} sx={{ pb: 3 }}>
+          {epicsAndGroups.groups.map(({ epic, children }, gIdx) => {
+            const isCollapsed = Boolean(collapsedEpics[epic.id]);
+            const doneChildren = children.filter((c) => c.status === 'done').length;
+            const pct = children.length > 0 ? Math.round((doneChildren / children.length) * 100) : 0;
+            const span = getIssueDateSpan(epic, gIdx);
+
+            return (
+              <Paper key={epic.id} variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', bgcolor: 'background.paper' }}>
                 <Box
-                  key={col.key}
                   sx={{
-                    p: 1,
-                    textAlign: 'center',
-                    borderRight: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
+                    p: 1.5,
+                    bgcolor: alpha(theme.palette.primary.main, 0.06),
+                    borderBottom: isCollapsed ? 'none' : `1px solid ${theme.palette.divider}`,
                   }}
                 >
-                  <Typography sx={{ fontSize: '0.73rem', fontWeight: 700 }}>{col.label}</Typography>
-                  <Typography sx={{ fontSize: '0.65rem', color: 'text.secondary' }}>{col.subLabel}</Typography>
-                </Box>
-              ))}
-            </Box>
-          </Box>
-
-          {/* Body Rows */}
-          <Box sx={{ flex: 1, position: 'relative' }}>
-            {epicsAndGroups.groups.map(({ epic, children }, gIdx) => {
-              const isCollapsed = Boolean(collapsedEpics[epic.id]);
-              const doneChildren = children.filter((c) => c.status === 'done').length;
-              const pct = children.length > 0 ? Math.round((doneChildren / children.length) * 100) : 0;
-
-              return (
-                <Box key={epic.id}>
-                  {/* Epic Row */}
-                  <Box
-                    sx={{
-                      display: 'grid',
-                      gridTemplateColumns: '310px 1fr',
-                      minHeight: 44,
-                      borderBottom: `1px solid ${theme.palette.divider}`,
-                      bgcolor: alpha('#A855F7', 0.05),
-                    }}
-                  >
-                    <Stack
-                      direction="row"
-                      spacing={0.8}
-                      sx={{ alignItems: "center",
-                        px: 1.2,
-                        borderRight: `1px solid ${theme.palette.divider}`,
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <IconButton size="small" onClick={() => toggleEpic(epic.id)} sx={{ p: 0.3 }}>
-                        {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
-                      </IconButton>
-                      <TypeIcon type="epic" size={15} />
-                      <Typography
-                        onClick={() => onSelectIssue(epic.id)}
-                        sx={{
-                          fontSize: '0.8rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          flex: 1,
-                        }}
-                      >
+                  <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                    <Stack direction="row" spacing={0.85} onClick={() => onSelectIssue(epic.id)} sx={{ alignItems: 'center', minWidth: 0, flex: 1, cursor: 'pointer' }}>
+                      <TypeIcon type="epic" size={16} />
+                      <Typography sx={{ fontSize: '0.86rem', fontWeight: 800 }} noWrap>
                         {epic.title}
                       </Typography>
-                      <Chip
-                        label={`${pct}%`}
-                        size="small"
-                        sx={{
-                          height: 18,
-                          fontSize: '0.65rem',
-                          fontWeight: 700,
-                          bgcolor: alpha('#A855F7', 0.16),
-                          color: '#C084FC',
-                        }}
-                      />
                     </Stack>
+                    <Chip label={`${pct}%`} size="small" color="primary" className="font-mono" sx={{ height: 20, fontSize: '0.67rem' }} />
+                    <IconButton size="small" onClick={() => toggleEpic(epic.id)} aria-label="Expandir épico">
+                      {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
+                    </IconButton>
+                  </Stack>
 
-                    <Box sx={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(${columns.length}, 1fr)` }}>
-                      {columns.map((c) => (
-                        <Box key={c.key} sx={{ borderRight: `1px dashed ${alpha(theme.palette.divider, 0.45)}` }} />
-                      ))}
-                      {/* Today indicator line */}
-                      <Box
-                        sx={{
-                          position: 'absolute',
-                          left: `${nowPct}%`,
-                          top: 0,
-                          bottom: 0,
-                          width: 2,
-                          bgcolor: 'primary.main',
-                          zIndex: 2,
-                          pointerEvents: 'none',
-                        }}
-                      />
-                      {renderTimelineBar(epic, gIdx, true)}
-                    </Box>
-                  </Box>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mt: 1 }}>
+                    <CalendarTodayRounded sx={{ fontSize: 12, color: 'text.secondary' }} />
+                    <Typography variant="caption" className="font-mono" color="text.secondary">
+                      {new Date(span.startMs).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' })} →{' '}
+                      {new Date(span.endMs).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' })}
+                    </Typography>
+                  </Stack>
+                  <LinearProgress variant="determinate" value={pct} sx={{ height: 5, mt: 1 }} />
+                </Box>
 
-                  {/* Children Rows */}
-                  {!isCollapsed &&
-                    children.map((child, cIdx) => {
-                      const assignee = users.find((u) => u.id === child.assigneeId);
+                {!isCollapsed && children.length > 0 && (
+                  <Stack divider={<Box sx={{ borderBottom: `1px solid ${theme.palette.divider}` }} />}>
+                    {children.map((child, cIdx) => {
+                      const childSpan = getIssueDateSpan(child, gIdx * 5 + cIdx + 1);
                       return (
                         <Box
                           key={child.id}
-                          sx={{
-                            display: 'grid',
-                            gridTemplateColumns: '310px 1fr',
-                            minHeight: 40,
-                            borderBottom: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
-                            '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.04) },
-                          }}
+                          onClick={() => onSelectIssue(child.id)}
+                          sx={{ p: 1.35, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 1 }}
                         >
-                          <Stack
-                            direction="row"
-                            spacing={1}
-                            onClick={() => onSelectIssue(child.id)}
-                            sx={{ alignItems: "center",
-                              pl: 4,
-                              pr: 1.2,
-                              cursor: 'pointer',
-                              borderRight: `1px solid ${theme.palette.divider}`,
-                              overflow: 'hidden',
-                            }}
-                          >
-                            <TypeIcon type={child.type} size={13} />
-                            <StatusIcon status={child.status} size={13} />
-                            <Typography
-                              sx={{
-                                fontSize: '0.76rem',
-                                fontWeight: 500,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                                flex: 1,
-                              }}
-                            >
+                          <StatusIcon status={child.status} size={14} />
+                          <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography sx={{ fontSize: '0.8rem', fontWeight: 600 }} noWrap>
                               {child.title}
                             </Typography>
-                            <PriorityIcon priority={child.priority} size={12} />
-                            {assignee && (
-                              <Avatar
-                                sx={{
-                                  width: 18,
-                                  height: 18,
-                                  fontSize: '0.58rem',
-                                  fontWeight: 700,
-                                  bgcolor: assignee.color,
-                                }}
-                              >
-                                {assignee.initials}
-                              </Avatar>
-                            )}
-                          </Stack>
-
-                          <Box sx={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(${columns.length}, 1fr)` }}>
-                            {columns.map((c) => (
-                              <Box key={c.key} sx={{ borderRight: `1px dashed ${alpha(theme.palette.divider, 0.35)}` }} />
-                            ))}
-                            <Box
-                              sx={{
-                                position: 'absolute',
-                                left: `${nowPct}%`,
-                                top: 0,
-                                bottom: 0,
-                                width: 2,
-                                bgcolor: alpha(theme.palette.primary.main, 0.5),
-                                pointerEvents: 'none',
-                              }}
-                            />
-                            {renderTimelineBar(child, gIdx * 5 + cIdx + 1, false)}
+                            <Typography variant="caption" className="font-mono" color="text.secondary" sx={{ fontSize: '0.67rem' }}>
+                              {child.identifier} · {new Date(childSpan.endMs).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' })}
+                            </Typography>
                           </Box>
+                          <PriorityIcon priority={child.priority} size={13} />
                         </Box>
                       );
                     })}
-                </Box>
-              );
-            })}
+                  </Stack>
+                )}
+              </Paper>
+            );
+          })}
 
-            {/* Unlinked Items Section */}
-            {epicsAndGroups.orphanChildren.length > 0 && (
-              <Box>
-                <Box
-                  sx={{
-                    px: 1.5,
-                    py: 0.8,
-                    bgcolor: alpha(theme.palette.text.secondary, 0.06),
-                    borderBottom: `1px solid ${theme.palette.divider}`,
-                  }}
-                >
-                  <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: 'text.secondary' }}>
-                    Itens sem Épico Associado ({epicsAndGroups.orphanChildren.length})
-                  </Typography>
-                </Box>
-                {epicsAndGroups.orphanChildren.map((child, idx) => (
+          {epicsAndGroups.orphanChildren.length > 0 && (
+            <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', bgcolor: 'background.paper' }}>
+              <Box sx={{ px: 1.5, py: 1, borderBottom: `1px solid ${theme.palette.divider}` }}>
+                <Typography sx={{ fontSize: '0.75rem', fontWeight: 800, color: 'text.secondary' }}>
+                  Itens sem Épico ({epicsAndGroups.orphanChildren.length})
+                </Typography>
+              </Box>
+              <Stack divider={<Box sx={{ borderBottom: `1px solid ${theme.palette.divider}` }} />}>
+                {epicsAndGroups.orphanChildren.map((child, idx) => {
+                  const span = getIssueDateSpan(child, idx + 3);
+                  return (
+                    <Box
+                      key={child.id}
+                      onClick={() => onSelectIssue(child.id)}
+                      sx={{ p: 1.35, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 1 }}
+                    >
+                      <TypeIcon type={child.type} size={14} />
+                      <StatusIcon status={child.status} size={14} />
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography sx={{ fontSize: '0.8rem', fontWeight: 600 }} noWrap>
+                          {child.title}
+                        </Typography>
+                        <Typography variant="caption" className="font-mono" color="text.secondary" sx={{ fontSize: '0.67rem' }}>
+                          {child.identifier} · {new Date(span.endMs).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' })}
+                        </Typography>
+                      </Box>
+                      <PriorityIcon priority={child.priority} size={13} />
+                    </Box>
+                  );
+                })}
+              </Stack>
+            </Paper>
+          )}
+        </Stack>
+      ) : (
+        /* Desktop Gantt Matrix */
+        <Paper
+          variant="outlined"
+          sx={{
+            flex: 1,
+            borderRadius: 3,
+            overflow: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            minHeight: 380,
+            bgcolor: 'background.paper',
+          }}
+        >
+          <Box sx={{ minWidth: 860, flex: 1, display: 'flex', flexDirection: 'column' }}>
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: '310px 1fr',
+                borderBottom: `1px solid ${theme.palette.divider}`,
+                bgcolor: alpha(theme.palette.background.default, 0.55),
+                position: 'sticky',
+                top: 0,
+                zIndex: 4,
+              }}
+            >
+              <Box sx={{ p: 1.5, borderRight: `1px solid ${theme.palette.divider}` }}>
+                <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: 'text.secondary' }}>
+                  Hierarquia (Épicos → Histórias &amp; Tarefas)
+                </Typography>
+              </Box>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${columns.length}, 1fr)`,
+                  position: 'relative',
+                }}
+              >
+                {columns.map((col) => (
                   <Box
-                    key={child.id}
+                    key={col.key}
                     sx={{
-                      display: 'grid',
-                      gridTemplateColumns: '310px 1fr',
-                      minHeight: 40,
-                      borderBottom: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
+                      p: 1,
+                      textAlign: 'center',
+                      borderRight: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
                     }}
                   >
-                    <Stack
-                      direction="row"
-                      spacing={1}
-                      onClick={() => onSelectIssue(child.id)}
-                      sx={{ alignItems: "center",
-                        px: 1.5,
-                        cursor: 'pointer',
-                        borderRight: `1px solid ${theme.palette.divider}`,
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <TypeIcon type={child.type} size={13} />
-                      <StatusIcon status={child.status} size={13} />
-                      <Typography
-                        sx={{
-                          fontSize: '0.76rem',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          flex: 1,
-                        }}
-                      >
-                        {child.title}
-                      </Typography>
-                    </Stack>
-                    <Box sx={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(${columns.length}, 1fr)` }}>
-                      {columns.map((c) => (
-                        <Box key={c.key} sx={{ borderRight: `1px dashed ${alpha(theme.palette.divider, 0.35)}` }} />
-                      ))}
-                      {renderTimelineBar(child, idx + 3, false)}
-                    </Box>
+                    <Typography sx={{ fontSize: '0.73rem', fontWeight: 800 }}>{col.label}</Typography>
+                    <Typography className="font-mono" sx={{ fontSize: '0.64rem', color: 'text.secondary' }}>{col.subLabel}</Typography>
                   </Box>
                 ))}
               </Box>
-            )}
+            </Box>
+
+            <Box sx={{ flex: 1, position: 'relative' }}>
+              {epicsAndGroups.groups.map(({ epic, children }, gIdx) => {
+                const isCollapsed = Boolean(collapsedEpics[epic.id]);
+                const doneChildren = children.filter((c) => c.status === 'done').length;
+                const pct = children.length > 0 ? Math.round((doneChildren / children.length) * 100) : 0;
+
+                return (
+                  <Box key={epic.id}>
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: '310px 1fr',
+                        minHeight: 44,
+                        borderBottom: `1px solid ${theme.palette.divider}`,
+                        bgcolor: alpha(theme.palette.primary.main, 0.06),
+                      }}
+                    >
+                      <Stack
+                        direction="row"
+                        spacing={0.8}
+                        sx={{
+                          alignItems: 'center',
+                          px: 1.2,
+                          borderRight: `1px solid ${theme.palette.divider}`,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <IconButton size="small" onClick={() => toggleEpic(epic.id)} sx={{ p: 0.3 }} aria-label="Expandir épico">
+                          {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
+                        </IconButton>
+                        <TypeIcon type="epic" size={15} />
+                        <Typography
+                          onClick={() => onSelectIssue(epic.id)}
+                          sx={{
+                            fontSize: '0.8rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            flex: 1,
+                          }}
+                        >
+                          {epic.title}
+                        </Typography>
+                        <Chip
+                          label={`${pct}%`}
+                          size="small"
+                          className="font-mono"
+                          sx={{
+                            height: 18,
+                            fontSize: '0.65rem',
+                            fontWeight: 700,
+                            bgcolor: alpha(theme.palette.primary.main, 0.16),
+                            color: 'primary.main',
+                          }}
+                        />
+                      </Stack>
+
+                      <Box sx={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(${columns.length}, 1fr)` }}>
+                        {columns.map((c) => (
+                          <Box key={c.key} sx={{ borderRight: `1px dashed ${alpha(theme.palette.divider, 0.45)}` }} />
+                        ))}
+                        <Box
+                          sx={{
+                            position: 'absolute',
+                            left: `${nowPct}%`,
+                            top: 0,
+                            bottom: 0,
+                            width: 2,
+                            bgcolor: 'primary.main',
+                            zIndex: 2,
+                            pointerEvents: 'none',
+                          }}
+                        />
+                        {renderTimelineBar(epic, gIdx, true)}
+                      </Box>
+                    </Box>
+
+                    {!isCollapsed &&
+                      children.map((child, cIdx) => {
+                        const assignee = users.find((u) => u.id === child.assigneeId);
+                        return (
+                          <Box
+                            key={child.id}
+                            sx={{
+                              display: 'grid',
+                              gridTemplateColumns: '310px 1fr',
+                              minHeight: 40,
+                              borderBottom: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
+                              '@media (hover: hover) and (pointer: fine)': {
+                                '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.04) },
+                              },
+                            }}
+                          >
+                            <Stack
+                              direction="row"
+                              spacing={1}
+                              onClick={() => onSelectIssue(child.id)}
+                              sx={{
+                                alignItems: 'center',
+                                pl: 4,
+                                pr: 1.2,
+                                cursor: 'pointer',
+                                borderRight: `1px solid ${theme.palette.divider}`,
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <TypeIcon type={child.type} size={13} />
+                              <StatusIcon status={child.status} size={13} />
+                              <Typography
+                                sx={{
+                                  fontSize: '0.76rem',
+                                  fontWeight: 500,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  flex: 1,
+                                }}
+                              >
+                                {child.title}
+                              </Typography>
+                              <PriorityIcon priority={child.priority} size={12} />
+                              {assignee && (
+                                <Avatar
+                                  sx={{
+                                    width: 18,
+                                    height: 18,
+                                    fontSize: '0.58rem',
+                                    fontWeight: 700,
+                                    bgcolor: assignee.color,
+                                  }}
+                                >
+                                  {assignee.initials}
+                                </Avatar>
+                              )}
+                            </Stack>
+
+                            <Box sx={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(${columns.length}, 1fr)` }}>
+                              {columns.map((c) => (
+                                <Box key={c.key} sx={{ borderRight: `1px dashed ${alpha(theme.palette.divider, 0.35)}` }} />
+                              ))}
+                              <Box
+                                sx={{
+                                  position: 'absolute',
+                                  left: `${nowPct}%`,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: 2,
+                                  bgcolor: alpha(theme.palette.primary.main, 0.45),
+                                  pointerEvents: 'none',
+                                }}
+                              />
+                              {renderTimelineBar(child, gIdx * 5 + cIdx + 1, false)}
+                            </Box>
+                          </Box>
+                        );
+                      })}
+                  </Box>
+                );
+              })}
+
+              {epicsAndGroups.orphanChildren.length > 0 && (
+                <Box>
+                  <Box
+                    sx={{
+                      px: 1.5,
+                      py: 0.85,
+                      bgcolor: alpha(theme.palette.text.secondary, 0.06),
+                      borderBottom: `1px solid ${theme.palette.divider}`,
+                    }}
+                  >
+                    <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: 'text.secondary' }}>
+                      Itens sem Épico Associado ({epicsAndGroups.orphanChildren.length})
+                    </Typography>
+                  </Box>
+                  {epicsAndGroups.orphanChildren.map((child, idx) => (
+                    <Box
+                      key={child.id}
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: '310px 1fr',
+                        minHeight: 40,
+                        borderBottom: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
+                      }}
+                    >
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        onClick={() => onSelectIssue(child.id)}
+                        sx={{
+                          alignItems: 'center',
+                          px: 1.5,
+                          cursor: 'pointer',
+                          borderRight: `1px solid ${theme.palette.divider}`,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <TypeIcon type={child.type} size={13} />
+                        <StatusIcon status={child.status} size={13} />
+                        <Typography
+                          sx={{
+                            fontSize: '0.76rem',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            flex: 1,
+                          }}
+                        >
+                          {child.title}
+                        </Typography>
+                      </Stack>
+                      <Box sx={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(${columns.length}, 1fr)` }}>
+                        {columns.map((c) => (
+                          <Box key={c.key} sx={{ borderRight: `1px dashed ${alpha(theme.palette.divider, 0.35)}` }} />
+                        ))}
+                        {renderTimelineBar(child, idx + 3, false)}
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </Box>
           </Box>
-        </Box>
-      </Paper>
+        </Paper>
+      )}
     </Box>
   );
 }

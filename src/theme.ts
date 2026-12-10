@@ -56,13 +56,17 @@ export function buildGiroTheme(
   const palette = THEME_PALETTES[paletteId] || THEME_PALETTES.azure;
   const isDark = mode === 'dark';
   const gradient = isDark ? palette.gradientDark : palette.gradientLight;
-  const durationBase = motionLevel === 'reduced' ? 0 : motionLevel === 'subtle' ? 140 : 240;
+  const durationBase = motionLevel === 'reduced' ? 0 : motionLevel === 'subtle' ? 140 : 210;
+  const easeOut = 'cubic-bezier(0.23, 1, 0.32, 1)';
+  const surfaceBorder = isDark ? alpha('#007CFF', 0.16) : alpha('#007CFF', 0.15);
+  const neutralBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(5, 10, 20, 0.08)';
+  const elevatedSurface = isDark ? '#0B101A' : '#FFFFFF';
 
   return createTheme({
     palette: {
       mode,
       primary: {
-        main: '#007CFF',
+        main: palette.primary,
         light: '#4DA6FF',
         dark: '#0052CC',
         contrastText: '#FFFFFF',
@@ -79,7 +83,7 @@ export function buildGiroTheme(
         primary: isDark ? '#FFFFFF' : '#050A14',
         secondary: isDark ? '#98A6BE' : '#4A5975',
       },
-      divider: isDark ? alpha('#007CFF', 0.16) : alpha('#007CFF', 0.14),
+      divider: surfaceBorder,
       success: { main: '#00C853' },
       warning: { main: '#FF9100' },
       error: { main: '#FF3B5C' },
@@ -89,39 +93,155 @@ export function buildGiroTheme(
       borderRadius: 12,
     },
     typography: {
-      fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+      fontFamily: "'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+      h4: {
+        fontWeight: 800,
+        letterSpacing: '-0.03em',
+      },
+      h5: {
+        fontWeight: 800,
+        letterSpacing: '-0.025em',
+      },
+      h6: {
+        fontWeight: 700,
+        letterSpacing: '-0.02em',
+      },
+      subtitle1: {
+        fontWeight: 700,
+        letterSpacing: '-0.015em',
+      },
+      subtitle2: {
+        fontWeight: 700,
+        letterSpacing: '-0.01em',
+      },
       button: {
         textTransform: 'none',
         fontWeight: 600,
+        letterSpacing: '-0.01em',
       },
     },
     transitions: {
+      easing: {
+        easeInOut: 'cubic-bezier(0.77, 0, 0.175, 1)',
+        easeOut,
+        easeIn: 'cubic-bezier(0.23, 1, 0.32, 1)',
+        sharp: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
       duration: {
         shortest: durationBase * 0.5,
         shorter: durationBase * 0.7,
         short: durationBase * 0.85,
         standard: durationBase,
-        complex: durationBase * 1.3,
+        complex: durationBase * 1.25,
         enteringScreen: durationBase,
-        leavingScreen: durationBase * 0.8,
+        leavingScreen: Math.round(durationBase * 0.75),
       },
     },
     components: {
+      MuiCssBaseline: {
+        styleOverrides: {
+          ':root': {
+            '--giro-primary': palette.primary,
+            '--giro-primary-light': palette.secondary,
+            '--giro-bg': isDark ? '#000000' : '#FFFFFF',
+            '--giro-paper': isDark ? '#070A10' : '#F6F9FE',
+            '--giro-elevated': elevatedSurface,
+            '--giro-border': surfaceBorder,
+            '--giro-neutral-border': neutralBorder,
+            colorScheme: mode,
+          },
+          body: {
+            backgroundColor: isDark ? '#000000' : '#FFFFFF',
+            color: isDark ? '#FFFFFF' : '#050A14',
+            WebkitFontSmoothing: 'antialiased',
+            MozOsxFontSmoothing: 'grayscale',
+            overflowX: 'hidden',
+          },
+        },
+      },
       MuiButton: {
+        defaultProps: {
+          disableElevation: true,
+        },
         styleOverrides: {
           root: {
             borderRadius: 10,
-            transition: `all ${durationBase}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+            fontWeight: 600,
+            transition:
+              motionLevel === 'reduced'
+                ? 'none'
+                : `transform 150ms ${easeOut}, background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease, filter 150ms ease`,
+            '&:active': {
+              transform: motionLevel === 'reduced' ? 'none' : 'scale(0.97)',
+            },
+            '&:focus-visible': {
+              outline: `2px solid ${palette.primary}`,
+              outlineOffset: 2,
+            },
           },
           contained: {
             '&.MuiButton-colorPrimary': {
               background: gradient,
               color: '#FFFFFF',
-              boxShadow: `0 6px 20px -4px ${alpha('#007CFF', 0.45)}`,
+              boxShadow: `0 6px 20px -6px ${alpha(palette.primary, 0.55)}`,
+              '@media (hover: hover) and (pointer: fine)': {
+                '&:hover': {
+                  filter: 'brightness(1.07)',
+                  transform: motionLevel === 'reduced' ? 'none' : 'translateY(-1px)',
+                  boxShadow: `0 10px 26px -6px ${alpha(palette.primary, 0.65)}`,
+                },
+              },
+              '&:active': {
+                transform: motionLevel === 'reduced' ? 'none' : 'scale(0.97)',
+              },
+            },
+          },
+          outlined: {
+            borderColor: isDark ? alpha('#007CFF', 0.24) : alpha('#007CFF', 0.22),
+            '@media (hover: hover) and (pointer: fine)': {
               '&:hover': {
-                filter: 'brightness(1.08)',
-                transform: motionLevel === 'reduced' ? 'none' : 'translateY(-1px)',
-                boxShadow: `0 10px 26px -4px ${alpha('#007CFF', 0.6)}`,
+                borderColor: alpha(palette.primary, 0.55),
+                backgroundColor: alpha(palette.primary, 0.06),
+              },
+            },
+          },
+        },
+      },
+      MuiIconButton: {
+        styleOverrides: {
+          root: {
+            borderRadius: 10,
+            transition:
+              motionLevel === 'reduced'
+                ? 'none'
+                : `transform 140ms ${easeOut}, background-color 140ms ease, color 140ms ease`,
+            '&:active': {
+              transform: motionLevel === 'reduced' ? 'none' : 'scale(0.93)',
+            },
+            '&:focus-visible': {
+              outline: `2px solid ${palette.primary}`,
+              outlineOffset: 2,
+            },
+          },
+        },
+      },
+      MuiListItemButton: {
+        styleOverrides: {
+          root: {
+            borderRadius: 10,
+            transition:
+              motionLevel === 'reduced'
+                ? 'none'
+                : `transform 140ms ${easeOut}, background-color 140ms ease`,
+            '&:active': {
+              transform: motionLevel === 'reduced' ? 'none' : 'scale(0.985)',
+            },
+            '&.Mui-selected': {
+              backgroundColor: alpha(palette.primary, isDark ? 0.14 : 0.1),
+              '@media (hover: hover) and (pointer: fine)': {
+                '&:hover': {
+                  backgroundColor: alpha(palette.primary, isDark ? 0.19 : 0.14),
+                },
               },
             },
           },
@@ -131,6 +251,37 @@ export function buildGiroTheme(
         styleOverrides: {
           root: {
             backgroundImage: 'none',
+            borderColor: surfaceBorder,
+          },
+          outlined: {
+            borderColor: surfaceBorder,
+          },
+        },
+      },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: {
+            borderRadius: 10,
+            backgroundColor: isDark ? alpha('#000000', 0.35) : alpha('#FFFFFF', 0.85),
+            transition:
+              motionLevel === 'reduced'
+                ? 'none'
+                : 'border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease',
+            '& .MuiOutlinedInput-notchedOutline': {
+              borderColor: isDark ? alpha('#007CFF', 0.2) : alpha('#007CFF', 0.18),
+            },
+            '@media (hover: hover) and (pointer: fine)': {
+              '&:hover .MuiOutlinedInput-notchedOutline': {
+                borderColor: alpha(palette.primary, 0.45),
+              },
+            },
+            '&.Mui-focused': {
+              boxShadow: `0 0 0 3px ${alpha(palette.primary, 0.16)}`,
+              '& .MuiOutlinedInput-notchedOutline': {
+                borderColor: palette.primary,
+                borderWidth: 1.5,
+              },
+            },
           },
         },
       },
@@ -138,7 +289,54 @@ export function buildGiroTheme(
         styleOverrides: {
           paper: {
             borderRadius: 18,
-            border: `1px solid ${isDark ? alpha('#007CFF', 0.25) : alpha('#007CFF', 0.2)}`,
+            backgroundColor: elevatedSurface,
+            border: `1px solid ${isDark ? alpha('#007CFF', 0.24) : alpha('#007CFF', 0.18)}`,
+            boxShadow: isDark
+              ? `0 28px 80px -12px rgba(0, 0, 0, 0.88), 0 0 0 1px ${alpha('#007CFF', 0.12)}`
+              : `0 24px 64px -16px ${alpha('#050A14', 0.18)}`,
+            '@media (max-width: 599.95px)': {
+              margin: 12,
+              width: 'calc(100% - 24px)',
+              maxHeight: 'calc(100dvh - 24px)',
+              borderRadius: 16,
+            },
+          },
+        },
+      },
+      MuiMenu: {
+        styleOverrides: {
+          paper: {
+            borderRadius: 14,
+            backgroundColor: elevatedSurface,
+            border: `1px solid ${isDark ? alpha('#007CFF', 0.22) : alpha('#007CFF', 0.16)}`,
+            backdropFilter: 'blur(18px)',
+            boxShadow: isDark
+              ? '0 18px 48px rgba(0, 0, 0, 0.72)'
+              : `0 14px 36px ${alpha('#050A14', 0.12)}`,
+          },
+        },
+      },
+      MuiMenuItem: {
+        styleOverrides: {
+          root: {
+            borderRadius: 8,
+            marginInline: 6,
+            marginBlock: 2,
+            minHeight: 36,
+            fontSize: '0.82rem',
+          },
+        },
+      },
+      MuiTooltip: {
+        styleOverrides: {
+          tooltip: {
+            backgroundColor: isDark ? '#0D1524' : '#050A14',
+            color: '#FFFFFF',
+            border: `1px solid ${alpha('#007CFF', 0.28)}`,
+            borderRadius: 8,
+            fontSize: '0.72rem',
+            fontWeight: 600,
+            padding: '5px 10px',
           },
         },
       },
@@ -146,6 +344,18 @@ export function buildGiroTheme(
         styleOverrides: {
           root: {
             fontWeight: 600,
+            borderRadius: 8,
+          },
+        },
+      },
+      MuiLinearProgress: {
+        styleOverrides: {
+          root: {
+            borderRadius: 999,
+            backgroundColor: alpha(palette.primary, isDark ? 0.14 : 0.12),
+          },
+          bar: {
+            borderRadius: 999,
           },
         },
       },

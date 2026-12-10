@@ -258,14 +258,16 @@ export function OnboardingTour({ open, userName, onFinish }: OnboardingTourProps
 
         {/* Hero Banner Card */}
         <Box
+          key={step}
+          className="giro-view-enter"
           sx={{
             p: 2.5,
             mb: 2.5,
-            borderRadius: 2.5,
+            borderRadius: 3,
             background: `linear-gradient(135deg, ${alpha(
               theme.palette.primary.main,
-              0.18
-            )} 0%, ${alpha(theme.palette.primary.dark, 0.05)} 100%)`,
+              0.16
+            )} 0%, ${alpha(theme.palette.primary.dark, 0.04)} 100%)`,
             border: `1px solid ${alpha(theme.palette.primary.main, 0.28)}`,
           }}
         >
@@ -449,21 +451,23 @@ export function EmptyWorkspaceState({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        minHeight: 'calc(100vh - 120px)',
+        minHeight: 'calc(100dvh - 140px)',
       }}
     >
       <Paper
+        variant="outlined"
+        className="giro-auth-panel-enter"
         sx={{
           maxWidth: 640,
           width: '100%',
           p: { xs: 3, sm: 4.5 },
-          borderRadius: 3.5,
+          borderRadius: 4,
           textAlign: 'center',
-          border: `1px solid ${theme.palette.divider}`,
+          bgcolor: 'background.paper',
           background: `radial-gradient(circle at top, ${alpha(
             theme.palette.primary.main,
-            0.12
-          )}, transparent 70%)`,
+            0.14
+          )}, transparent 68%)`,
         }}
       >
         <Box
