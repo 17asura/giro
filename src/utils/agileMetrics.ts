@@ -1,10 +1,13 @@
-import type { Issue, IssueStatus, Sprint, User } from '../types';
+import type { Issue, IssuePriority, IssueStatus, IssueType, Sprint, User } from '../types';
+import { ISSUE_PRIORITIES, ISSUE_STATUSES, ISSUE_TYPES } from '../types';
 
 export interface BurndownPoint {
   dayLabel: string;
   dateIso: string;
   idealPoints: number;
   actualPoints: number;
+  burnupTarget: number;
+  burnupCompleted: number;
 }
 
 export interface VelocityItem {
@@ -90,6 +93,8 @@ export function computeSprintBurndown(
       dateIso: dt.toISOString().slice(0, 10),
       idealPoints: ideal,
       actualPoints: actual,
+      burnupTarget: totalPoints,
+      burnupCompleted: burnedSoFar,
     });
   }
 
@@ -240,5 +245,238 @@ export function computeAgileRisks(
     avgCycleTimeDays,
     avgLeadTimeDays,
     healthScore,
+  };
+}
+
+export interface CumulativeFlowSlice {
+  label: string;
+  todo: number;
+  inProgress: number;
+  inReview: number;
+  done: number;
+  total: number;
+}
+
+export function computeCumulativeFlow(issues: Issue[]): CumulativeFlowSlice[] {
+  const valid = issues.filter((i) => i.status !== 'canceled');
+  const now = Date.now();
+  const buckets = 7;
+  const slices: CumulativeFlowSlice[] = [];
+
+  for (let idx = buckets - 1; idx >= 0; idx--) {
+    const cutoff = now - idx * 2 * 86400000;
+    const label = idx === 0 ? 'Hoje' : `-${idx * 2}d`;
+    let todo = 0;
+    let inProgress = 0;
+    let inReview = 0;
+    let done = 0;
+
+    for (const item of valid) {
+      const createdMs = Date.parse(item.createdAt || '') || now - 14 * 86400000;
+      const updatedMs = Date.parse(item.updatedAt || '') || now;
+      if (createdMs > cutoff + 86400000 && idx > 0) {
+        continue;
+      }
+      // Reconstruct smooth progression toward current state
+      if (idx === 0 || updatedMs <= cutoff) {
+        if (item.status === 'done') done += 1;
+        else if (item.status === 'in_review') inReview += 1;
+        else if (item.status === 'in_progress') inProgress += 1;
+        else todo += 1;
+      } else {
+        const ratio = 1 - idx / buckets;
+        if (item.status === 'done' && ratio > 0.65) done += 1;
+        else if ((item.status === 'done' || item.status === 'in_review') && ratio > 0.45) inReview += 1;
+        else if ((item.status === 'done' || item.status === 'in_review' || item.status === 'in_progress') && ratio > 0.25) {
+          inProgress += 1;
+        } else {
+          todo += 1;
+        }
+      }
+    }
+
+    const total = todo + inProgress + inReview + done;
+    slices.push({ label, todo, inProgress, inReview, done, total });
+  }
+
+  return slices;
+}
+
+export interface FieldDistributionSlice {
+  key: string;
+  label: string;
+  count: number;
+  points: number;
+  hours: number;
+  percentage: number;
+  color: string;
+}
+
+const TYPE_COLORS: Record<IssueType, string> = {
+  epic: '#A855F7',
+  story: '#10B981',
+  task: '#0EA5E9',
+  feature: '#007CFF',
+  bug: '#FF3B5C',
+  improvement: '#38BDF8',
+  chore: '#94A3B8',
+  incident: '#DC2626',
+  service_request: '#06B6D4',
+  change: '#F59E0B',
+};
+
+export function computeDistributionByField(
+  issues: Issue[],
+  field: 'status' | 'type' | 'priority',
+  primaryColor = '#007CFF'
+): FieldDistributionSlice[] {
+  const totalCount = Math.max(1, issues.length);
+
+  if (field === 'status') {
+    return ISSUE_STATUSES.map((s) => {
+      const bucket = issues.filter((i) => i.status === s.value);
+      return {
+        key: s.value,
+        label: s.label,
+        count: bucket.length,
+        points: bucket.reduce((a, i) => a + (i.estimate || 0), 0),
+        hours: Math.round(bucket.reduce((a, i) => a + (i.timeSpentHours || 0), 0) * 10) / 10,
+        percentage: Math.round((bucket.length / totalCount) * 100),
+        color: s.value === 'in_progress' ? primaryColor : s.color,
+      };
+    }).filter((x) => x.count > 0);
+  }
+
+  if (field === 'priority') {
+    return ISSUE_PRIORITIES.map((p) => {
+      const bucket = issues.filter((i) => i.priority === p.value);
+      return {
+        key: p.value,
+        label: p.label,
+        count: bucket.length,
+        points: bucket.reduce((a, i) => a + (i.estimate || 0), 0),
+        hours: Math.round(bucket.reduce((a, i) => a + (i.timeSpentHours || 0), 0) * 10) / 10,
+        percentage: Math.round((bucket.length / totalCount) * 100),
+        color: p.value === 'medium' ? primaryColor : p.color,
+      };
+    }).filter((x) => x.count > 0);
+  }
+
+  return ISSUE_TYPES.map((t) => {
+    const bucket = issues.filter((i) => i.type === t.value);
+    return {
+      key: t.value,
+      label: t.label,
+      count: bucket.length,
+      points: bucket.reduce((a, i) => a + (i.estimate || 0), 0),
+      hours: Math.round(bucket.reduce((a, i) => a + (i.timeSpentHours || 0), 0) * 10) / 10,
+      percentage: Math.round((bucket.length / totalCount) * 100),
+      color: t.value === 'feature' ? primaryColor : TYPE_COLORS[t.value] || primaryColor,
+    };
+  }).filter((x) => x.count > 0);
+}
+
+export interface MatrixRow {
+  priority: IssuePriority;
+  priorityLabel: string;
+  priorityColor: string;
+  columns: Array<{
+    status: IssueStatus;
+    statusLabel: string;
+    count: number;
+    issues: Issue[];
+  }>;
+}
+
+const MATRIX_PRIORITIES: IssuePriority[] = ['urgent', 'high', 'medium', 'low'];
+const MATRIX_STATUSES: IssueStatus[] = ['triage', 'todo', 'in_progress', 'in_review', 'done'];
+
+export function computePriorityStatusMatrix(issues: Issue[]): MatrixRow[] {
+  return MATRIX_PRIORITIES.map((prio) => {
+    const prioMeta = ISSUE_PRIORITIES.find((p) => p.value === prio);
+    return {
+      priority: prio,
+      priorityLabel: prioMeta?.label || prio,
+      priorityColor: prioMeta?.color || '#64748B',
+      columns: MATRIX_STATUSES.map((st) => {
+        const stMeta = ISSUE_STATUSES.find((s) => s.value === st);
+        const matching = issues.filter((i) => i.priority === prio && i.status === st);
+        return {
+          status: st,
+          statusLabel: stMeta?.label || st,
+          count: matching.length,
+          issues: matching,
+        };
+      }),
+    };
+  });
+}
+
+export interface DeliveryInsights {
+  p50CycleDays: number;
+  p85CycleDays: number;
+  avgPointsPerItem: number;
+  avgVelocityPoints: number;
+  doneCount: number;
+  openCount: number;
+  totalHoursLogged: number;
+  sparklineSeries: number[];
+}
+
+export function computeDeliveryInsights(
+  issues: Issue[],
+  sprints: Sprint[]
+): DeliveryInsights {
+  const valid = issues.filter((i) => i.status !== 'canceled');
+  const completed = valid.filter((i) => i.status === 'done');
+  const durations = completed
+    .map((item) => {
+      const c = Date.parse(item.createdAt || '');
+      const u = Date.parse(item.updatedAt || '');
+      if (!Number.isNaN(c) && !Number.isNaN(u) && u >= c) {
+        return Math.max(0.4, (u - c) / 86400000);
+      }
+      return 2.4;
+    })
+    .sort((a, b) => a - b);
+
+  const p50CycleDays =
+    durations.length > 0
+      ? Math.round(durations[Math.floor(durations.length * 0.5)] * 10) / 10
+      : 2.1;
+  const p85CycleDays =
+    durations.length > 0
+      ? Math.round(durations[Math.min(durations.length - 1, Math.floor(durations.length * 0.85))] * 10) / 10
+      : 4.5;
+
+  const estimated = valid.filter((i) => (i.estimate || 0) > 0);
+  const avgPointsPerItem =
+    estimated.length > 0
+      ? Math.round((estimated.reduce((a, i) => a + (i.estimate || 0), 0) / estimated.length) * 10) / 10
+      : 0;
+
+  const velocityItems = computeVelocityBySprint(sprints, issues);
+  const avgVelocityPoints =
+    velocityItems.length > 0
+      ? Math.round(
+          (velocityItems.reduce((a, v) => a + v.completedPoints, 0) / velocityItems.length) * 10
+        ) / 10
+      : completed.reduce((a, i) => a + (i.estimate || 0), 0);
+
+  const totalHoursLogged =
+    Math.round(valid.reduce((a, i) => a + (i.timeSpentHours || 0), 0) * 10) / 10;
+
+  const cfd = computeCumulativeFlow(issues);
+  const sparklineSeries = cfd.map((s) => s.done);
+
+  return {
+    p50CycleDays,
+    p85CycleDays,
+    avgPointsPerItem,
+    avgVelocityPoints,
+    doneCount: completed.length,
+    openCount: valid.length - completed.length,
+    totalHoursLogged,
+    sparklineSeries,
   };
 }

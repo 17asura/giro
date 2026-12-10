@@ -540,9 +540,9 @@ export function Sidebar({
                 sx={{
                   width: 38,
                   height: 38,
-                  background: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
-                  color: '#FFFFFF',
-                  boxShadow: `0 6px 16px -4px ${alpha('#007CFF', 0.55)}`,
+                  background: 'var(--giro-gradient, linear-gradient(135deg, #007CFF 0%, #0052CC 100%))',
+                  color: 'primary.contrastText',
+                  boxShadow: `0 6px 16px -4px ${alpha(theme.palette.primary.main, 0.55)}`,
                   '&:hover': { filter: 'brightness(1.08)' },
                 }}
               >

@@ -25,7 +25,7 @@ export function GradientIcon({ children, size = 34 }: { children: React.ReactNod
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
+        background: 'var(--giro-gradient, linear-gradient(135deg, #007CFF 0%, #0052CC 100%))',
         color: '#FFFFFF',
         flexShrink: 0,
       }}

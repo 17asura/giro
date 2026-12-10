@@ -521,9 +521,9 @@ export function TopBar({
                 display: { xs: 'inline-flex', md: 'none' },
                 width: 36,
                 height: 36,
-                background: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
-                color: '#FFFFFF',
-                boxShadow: `0 4px 12px ${alpha('#007CFF', 0.45)}`,
+                background: 'var(--giro-gradient, linear-gradient(135deg, #007CFF 0%, #0052CC 100%))',
+                color: 'primary.contrastText',
+                boxShadow: `0 4px 12px ${alpha(theme.palette.primary.main, 0.45)}`,
               }}
             >
               <AddRounded fontSize="small" />

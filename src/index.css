@@ -4,6 +4,10 @@
   --giro-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --giro-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --giro-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --giro-primary: #007CFF;
+  --giro-primary-light: #38A3FF;
+  --giro-primary-rgb: 0, 124, 255;
+  --giro-gradient: linear-gradient(135deg, #007CFF 0%, #0052CC 100%);
   --giro-blue: #007CFF;
   --giro-blue-soft: #38A3FF;
   --giro-blue-deep: #0052CC;
@@ -30,7 +34,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(0, 124, 255, 0.28) transparent;
+    scrollbar-color: rgba(var(--giro-primary-rgb, 0, 124, 255), 0.3) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -39,12 +43,12 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: rgba(0, 124, 255, 0.28);
+    background-color: rgba(var(--giro-primary-rgb, 0, 124, 255), 0.3);
     border-radius: 9999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(0, 124, 255, 0.48);
+    background-color: rgba(var(--giro-primary-rgb, 0, 124, 255), 0.52);
   }
 }
 
@@ -300,6 +304,113 @@
   animation: pulseRing 2.2s ease-out infinite;
 }
 
+/* Charts, 2D Vectors & 3D Landing Stage Animations */
+@keyframes chartStrokeDraw {
+  from {
+    stroke-dashoffset: 1400;
+    opacity: 0.2;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes chartBarGrow {
+  from {
+    transform: scaleY(0.05);
+    opacity: 0.3;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes flowPacketStream {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@keyframes float3DShowcase {
+  0%, 100% {
+    transform: perspective(1200px) rotateX(6deg) rotateY(-8deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: perspective(1200px) rotateX(2deg) rotateY(-3deg) translate3d(0, -10px, 12px);
+  }
+}
+
+@keyframes float3DLayerFront {
+  0%, 100% {
+    transform: translate3d(0, 0, 42px);
+  }
+  50% {
+    transform: translate3d(0, -8px, 56px);
+  }
+}
+
+@keyframes giroRevealUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.giro-chart-line-draw {
+  stroke-dasharray: 1400;
+  stroke-dashoffset: 0;
+  animation: chartStrokeDraw 900ms var(--giro-ease-out) both;
+}
+
+.giro-chart-bar-grow {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: chartBarGrow 520ms var(--giro-ease-out) both;
+}
+
+.giro-flow-stream {
+  stroke-dasharray: 8 8;
+  animation: flowPacketStream 1.4s linear infinite;
+}
+
+.giro-3d-idle {
+  transform-style: preserve-3d;
+  animation: float3DShowcase 8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.giro-3d-layer-front {
+  transform-style: preserve-3d;
+  animation: float3DLayerFront 6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.giro-3d-card {
+  transition: transform 240ms var(--giro-ease-out), border-color 200ms ease, box-shadow 240ms ease;
+  transform-style: preserve-3d;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .giro-3d-card:hover {
+    transform: perspective(900px) rotateX(2.5deg) rotateY(-2deg) translate3d(0, -4px, 0);
+  }
+}
+
+.giro-reveal {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0) scale(0.985);
+}
+
+.giro-reveal.is-visible {
+  animation: giroRevealUp 460ms var(--giro-ease-out) both;
+}
+
 /* Motion preferences & Accessibility */
 .motion-reduced .giro-view-enter,
 .motion-reduced .giro-card-enter,
@@ -314,9 +425,19 @@
 .motion-reduced .giro-auth-field-3,
 .motion-reduced .giro-auth-beam::after,
 .motion-reduced .giro-clip-reveal,
+.motion-reduced .giro-chart-line-draw,
+.motion-reduced .giro-chart-bar-grow,
+.motion-reduced .giro-flow-stream,
+.motion-reduced .giro-3d-idle,
+.motion-reduced .giro-3d-layer-front,
 .motion-reduced .giro-pulse-urgent {
   animation: none !important;
   transition: none !important;
+}
+
+.motion-reduced .giro-reveal {
+  opacity: 1;
+  transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -332,8 +453,18 @@
   .giro-auth-field-2,
   .giro-auth-field-3,
   .giro-auth-beam::after,
-  .giro-clip-reveal {
+  .giro-clip-reveal,
+  .giro-chart-line-draw,
+  .giro-chart-bar-grow,
+  .giro-flow-stream,
+  .giro-3d-idle,
+  .giro-3d-layer-front {
     animation: none !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .giro-reveal {
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

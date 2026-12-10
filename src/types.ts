@@ -90,13 +90,21 @@ export type GroupByMode =
   | 'epic'
   | 'type'
   | 'none';
-export type ThemePaletteId = 'azure' | 'arctic' | 'cobalt';
+export type ThemePaletteId =
+  | 'azure'
+  | 'arctic'
+  | 'cobalt'
+  | 'emerald'
+  | 'violet'
+  | 'amber'
+  | 'crimson';
 export type MotionLevel = 'dynamic' | 'subtle' | 'reduced';
 export type ProjectRole = 'owner' | 'admin' | 'editor' | 'viewer';
 
 export interface UserPreferences {
   themePalette: ThemePaletteId;
   themeMode: 'dark' | 'light';
+  customAccent?: string | null;
   density: DensityMode;
   motionLevel: MotionLevel;
   defaultView: ViewMode;

@@ -752,7 +752,13 @@ function wouldCreateGroupCycle(groupId, candidateParentId) {
 }
 
 async function handleRovoAssist(body, authUser) {
-  const mode = String(body.mode || 'format_description');
+  const rawAction = String(body.mode || body.action || 'format_description');
+  const modeMap = {
+    analyze_risks: 'risk_analysis',
+    jql_translate: 'nl_to_jql',
+    auto_assign: 'risk_analysis',
+  };
+  const mode = modeMap[rawAction] || rawAction;
   const projectId = body.projectId || null;
   const issueTitle = String(body.title || '').trim();
   const issueDesc = String(body.description || '').trim();
@@ -777,12 +783,20 @@ async function handleRovoAssist(body, authUser) {
            JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ?`
         )
         .all(projectId)
-    : [];
+    : db
+        .prepare(
+          `SELECT DISTINCT u.id, u.name, u.role FROM project_members pm
+           JOIN users u ON u.id = pm.user_id
+           WHERE pm.project_id IN (SELECT project_id FROM project_members WHERE user_id = ?)`
+        )
+        .all(authUser.id);
 
   // Calculate deterministic intelligent insights
   const openIssues = projectIssues.filter((i) => i.status !== 'done' && i.status !== 'canceled');
   const urgentOpen = openIssues.filter((i) => i.priority === 'urgent');
-  const blockedOpen = openIssues.filter((i) => i.blockedBy.length > 0);
+  const blockedOpen = openIssues.filter(
+    (i) => Boolean(i.blockedBy) || (Array.isArray(i.links) && i.links.some((l) => l.type === 'is_blocked_by'))
+  );
   const unestimated = openIssues.filter((i) => !i.estimate);
 
   // Recommend least-loaded team member for auto-assignment
@@ -832,10 +846,14 @@ async function handleRovoAssist(body, authUser) {
       });
 
       if (response.text) {
+        const cleanText = response.text.trim();
         return {
           source: 'gemini',
-          text: response.text.trim(),
+          text: cleanText,
+          result: cleanText,
+          suggestedJql: mode === 'nl_to_jql' ? cleanText : undefined,
           recommendedAssignee: recommendedAssignee?.member || null,
+          recommendedAssigneeId: recommendedAssignee?.member?.id || null,
           recommendedLoadPoints: recommendedAssignee?.points ?? 0,
           suggestedSubtasks: [
             'Validar requisitos e critérios de aceitação',
@@ -869,7 +887,9 @@ async function handleRovoAssist(body, authUser) {
     return {
       source: 'rovo-engine',
       text: formatted,
+      result: formatted,
       recommendedAssignee: recommendedAssignee?.member || null,
+      recommendedAssigneeId: recommendedAssignee?.member?.id || null,
       recommendedLoadPoints: recommendedAssignee?.points ?? 0,
       suggestedSubtasks: [
         `Especificar critérios de "${issueTitle || 'item'}"`,
@@ -896,7 +916,10 @@ async function handleRovoAssist(body, authUser) {
     return {
       source: 'rovo-engine',
       text: jqlOut,
+      result: jqlOut,
+      suggestedJql: jqlOut,
       recommendedAssignee: recommendedAssignee?.member || null,
+      recommendedAssigneeId: recommendedAssignee?.member?.id || null,
     };
   }
 
@@ -909,35 +932,43 @@ async function handleRovoAssist(body, authUser) {
       .filter((i) => i.status === 'done')
       .reduce((acc, i) => acc + (i.estimate || 0), 0);
 
+    const statusText = [
+      `📊 **Relatório de Estado Rovo Intelligence**`,
+      `• **Progresso Global:** ${doneCount}/${projectIssues.length} itens concluídos (${donePts}/${totalPts} story points entregues).`,
+      `• **Fluxo em Execução:** ${inProgCount} em curso e ${reviewCount} em revisão.`,
+      `• **Pontos de Atenção:** ${urgentOpen.length} item(ns) urgente(s) ativo(s) e ${blockedOpen.length} item(ns) com bloqueadores.`,
+      recommendedAssignee
+        ? `• **Recomendação de Capacidade:** ${recommendedAssignee.member.name} tem a menor carga atual (${recommendedAssignee.points} pts ativos).`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
     return {
       source: 'rovo-engine',
-      text: [
-        `📊 **Relatório de Estado Rovo Intelligence**`,
-        `• **Progresso Global:** ${doneCount}/${projectIssues.length} itens concluídos (${donePts}/${totalPts} story points entregues).`,
-        `• **Fluxo em Execução:** ${inProgCount} em curso e ${reviewCount} em revisão.`,
-        `• **Pontos de Atenção:** ${urgentOpen.length} item(ns) urgente(s) ativo(s) e ${blockedOpen.length} item(ns) com bloqueadores.`,
-        recommendedAssignee
-          ? `• **Recomendação de Capacidade:** ${recommendedAssignee.member.name} tem a menor carga atual (${recommendedAssignee.points} pts ativos).`
-          : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+      text: statusText,
+      result: statusText,
       recommendedAssignee: recommendedAssignee?.member || null,
+      recommendedAssigneeId: recommendedAssignee?.member?.id || null,
     };
   }
 
   // Default: risk_analysis & theme analysis
+  const riskText = [
+    `🔍 **Análise de Riscos, Temas e Capacidade (Rovo IA)**`,
+    `1. **Riscos de Entrega:** Detetados ${urgentOpen.length} itens urgentes abertos, ${blockedOpen.length} itens bloqueados por dependências e ${unestimated.length} itens sem estimativa de pontos.`,
+    `2. **Análise de Temas:** O trabalho concentra-se em Arquitetura Core (${projectIssues.filter((i) => i.type === 'feature' || i.type === 'story').length} histórias/funcionalidades), Qualidade & Bugs (${projectIssues.filter((i) => i.type === 'bug').length}) e Operações ITSM (${projectIssues.filter((i) => i.type === 'incident' || i.type === 'service_request').length}).`,
+    recommendedAssignee
+      ? `3. **Atribuição Inteligente:** Sugerimos atribuir o próximo item prioritário a **${recommendedAssignee.member.name}** (${recommendedAssignee.member.role}), que possui ${recommendedAssignee.points} story points em aberto.`
+      : `3. **Recomendação:** Estimar os itens pendentes na fila de Triagem antes de fechar o planeamento do ciclo.`,
+  ].join('\n\n');
+
   return {
     source: 'rovo-engine',
-    text: [
-      `🔍 **Análise de Riscos, Temas e Capacidade (Rovo IA)**`,
-      `1. **Riscos de Entrega:** Detetados ${urgentOpen.length} itens urgentes abertos, ${blockedOpen.length} itens bloqueados por dependências e ${unestimated.length} itens sem estimativa de pontos.`,
-      `2. **Análise de Temas:** O trabalho concentra-se em Arquitetura Core (${projectIssues.filter((i) => i.type === 'feature' || i.type === 'story').length} histórias/funcionalidades), Qualidade & Bugs (${projectIssues.filter((i) => i.type === 'bug').length}) e Operações ITSM (${projectIssues.filter((i) => i.type === 'incident' || i.type === 'service_request').length}).`,
-      recommendedAssignee
-        ? `3. **Atribuição Inteligente:** Sugerimos atribuir o próximo item prioritário a **${recommendedAssignee.member.name}** (${recommendedAssignee.member.role}), que possui ${recommendedAssignee.points} story points em aberto.`
-        : `3. **Recomendação:** Estimar os itens pendentes na fila de Triagem antes de fechar o planeamento do ciclo.`,
-    ].join('\n\n'),
+    text: riskText,
+    result: riskText,
     recommendedAssignee: recommendedAssignee?.member || null,
+    recommendedAssigneeId: recommendedAssignee?.member?.id || null,
     recommendedLoadPoints: recommendedAssignee?.points ?? 0,
   };
 }

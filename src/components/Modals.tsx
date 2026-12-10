@@ -52,14 +52,13 @@ import type {
   ProjectManagementStyle,
   ProjectTemplate,
   SessionInfo,
-  ThemePaletteId,
   User,
   UserPreferences,
   ViewMode,
   WorkflowConfig,
 } from '../types';
 import { DEFAULT_WORKFLOW_CONFIG, TEMPLATE_META } from '../types';
-import { THEME_PALETTES } from '../theme';
+import { CUSTOM_ACCENT_SWATCHES, SELECTABLE_PALETTES, THEME_PALETTES, resolveActivePalette } from '../theme';
 
 const VIVID_COLORS = ['#007CFF', '#38A3FF', '#0052CC', '#0091EA', '#00B8D9', '#2962FF'];
 
@@ -795,45 +794,48 @@ export function SettingsModal({
           <Stack spacing={2.5}>
             <Box>
               <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 1 }}>
-                Paleta de Cores Vivas (Material UI)
+                Paletas Coerentes do Estúdio
               </Typography>
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' }, gap: 1.25 }}>
-                {(Object.keys(THEME_PALETTES) as ThemePaletteId[]).map((pid) => {
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' }, gap: 1.15 }}>
+                {SELECTABLE_PALETTES.map((pid) => {
                   const p = THEME_PALETTES[pid];
-                  const active = preferences.themePalette === pid;
+                  const active = !preferences.customAccent && preferences.themePalette === pid;
                   const grad = preferences.themeMode === 'dark' ? p.gradientDark : p.gradientLight;
                   return (
                     <Paper
                       key={pid}
                       role="button"
                       tabIndex={0}
-                      onClick={() => onUpdatePreferences({ themePalette: pid })}
+                      onClick={() => onUpdatePreferences({ themePalette: pid, customAccent: null })}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          onUpdatePreferences({ themePalette: pid });
+                          onUpdatePreferences({ themePalette: pid, customAccent: null });
                         }
                       }}
                       variant="outlined"
                       sx={{
-                        p: 1.5,
+                        p: 1.35,
                         borderRadius: 2.5,
                         cursor: 'pointer',
                         userSelect: 'none',
                         borderWidth: active ? 2 : 1,
                         borderColor: active ? p.primary : 'divider',
-                        bgcolor: active ? alpha(p.primary, 0.08) : 'background.paper',
+                        bgcolor: active ? alpha(p.primary, 0.1) : 'background.paper',
                         transition: 'all 160ms ease',
                       }}
                     >
                       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}>
-                        <Box sx={{ width: 52, height: 14, borderRadius: 2, background: grad }} />
-                        {active && <CheckCircleRounded sx={{ fontSize: 18, color: p.primary }} />}
+                        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                          <Box sx={{ width: 42, height: 12, borderRadius: 2, background: grad }} />
+                          <Box sx={{ width: 10, height: 12, borderRadius: 1, bgcolor: p.darkPaper, border: `1px solid ${alpha(p.primary, 0.35)}` }} />
+                        </Stack>
+                        {active && <CheckCircleRounded sx={{ fontSize: 17, color: p.primary }} />}
                       </Stack>
                       <Typography variant="body2" sx={{ fontWeight: 700, fontSize: 12.5 }}>
                         {p.name}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: 10.5, lineHeight: 1.3, display: 'block' }}>
                         {p.description}
                       </Typography>
                     </Paper>
@@ -841,6 +843,108 @@ export function SettingsModal({
                 })}
               </Box>
             </Box>
+
+            {/* Custom Accent Color Harmonizer */}
+            <Paper
+              variant="outlined"
+              sx={{
+                p: 1.5,
+                borderRadius: 2.5,
+                bgcolor: alpha(theme.palette.primary.main, 0.04),
+                borderColor: alpha(theme.palette.primary.main, 0.25),
+              }}
+            >
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                sx={{ alignItems: { xs: 'flex-start', sm: 'center' }, justifyContent: 'space-between', gap: 1.25 }}
+              >
+                <Box>
+                  <Typography variant="caption" sx={{ fontWeight: 800, display: 'block', letterSpacing: '0.02em' }}>
+                    Cor de Destaque Personalizada
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>
+                    Ajusta botões, gráficos, bordas e fundos mantendo o contraste e estilo Giro
+                  </Typography>
+                </Box>
+
+                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                  {CUSTOM_ACCENT_SWATCHES.map((hex) => {
+                    const currentResolved = resolveActivePalette(
+                      preferences.themePalette,
+                      preferences.customAccent
+                    ).primary;
+                    const selected = currentResolved.toUpperCase() === hex.toUpperCase();
+                    return (
+                      <Box
+                        key={hex}
+                        component="button"
+                        type="button"
+                        aria-label={`Selecionar cor ${hex}`}
+                        onClick={() => onUpdatePreferences({ customAccent: hex })}
+                        sx={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: '50%',
+                          border: selected ? '2px solid #FFFFFF' : '1px solid rgba(255,255,255,0.2)',
+                          boxShadow: selected ? `0 0 0 2px ${hex}` : 'none',
+                          bgcolor: hex,
+                          cursor: 'pointer',
+                          p: 0,
+                          transition: 'transform 140ms ease',
+                          '&:hover': { transform: 'scale(1.12)' },
+                        }}
+                      />
+                    );
+                  })}
+
+                  <Box
+                    component="label"
+                    sx={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 0.5,
+                      px: 0.9,
+                      py: 0.3,
+                      borderRadius: 1.5,
+                      border: `1px solid ${theme.palette.divider}`,
+                      cursor: 'pointer',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <input
+                      type="color"
+                      aria-label="Escolher cor personalizada"
+                      value={
+                        resolveActivePalette(preferences.themePalette, preferences.customAccent).primary
+                      }
+                      onChange={(e) => onUpdatePreferences({ customAccent: e.target.value.toUpperCase() })}
+                      style={{
+                        width: 18,
+                        height: 18,
+                        padding: 0,
+                        border: 'none',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                      }}
+                    />
+                    <span className="font-mono">
+                      {resolveActivePalette(preferences.themePalette, preferences.customAccent).primary}
+                    </span>
+                  </Box>
+
+                  {preferences.customAccent && (
+                    <Button
+                      size="small"
+                      onClick={() => onUpdatePreferences({ customAccent: null })}
+                      sx={{ fontSize: '0.68rem', minWidth: 0, px: 0.8 }}
+                    >
+                      Repor
+                    </Button>
+                  )}
+                </Stack>
+              </Stack>
+            </Paper>
 
             <Divider />
 
@@ -854,8 +958,8 @@ export function SettingsModal({
                     onUpdatePreferences({ themeMode: e.target.value as 'dark' | 'light' })
                   }
                 >
-                  <MenuItem value="dark">Escuro (Azul Elétrico + Preto)</MenuItem>
-                  <MenuItem value="light">Claro (Azul Elétrico + Branco)</MenuItem>
+                  <MenuItem value="dark">Escuro (Obsidiana + Acento Vivo)</MenuItem>
+                  <MenuItem value="light">Claro (Limpo + Acento Vivo)</MenuItem>
                 </Select>
               </FormControl>
 

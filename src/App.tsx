@@ -272,9 +272,10 @@ export function App() {
       buildGiroTheme(
         preferences.themePalette,
         preferences.themeMode,
-        preferences.motionLevel
+        preferences.motionLevel,
+        preferences.customAccent
       ),
-    [preferences.themePalette, preferences.themeMode, preferences.motionLevel]
+    [preferences.themePalette, preferences.themeMode, preferences.motionLevel, preferences.customAccent]
   );
 
   const isMobile = useMediaQuery(muiTheme.breakpoints.down('md'));
@@ -1186,6 +1187,15 @@ export function App() {
         ) : !currentUser ? (
           <AuthScreen
             themeMode={preferences.themeMode}
+            paletteId={preferences.themePalette}
+            customAccent={preferences.customAccent}
+            onChangePalette={(paletteId) =>
+              setPreferences((p) => ({
+                ...p,
+                themePalette: paletteId,
+                customAccent: null,
+              }))
+            }
             onToggleTheme={() =>
               setPreferences((p) => ({
                 ...p,
