@@ -78,7 +78,7 @@ node -v
 ### 1. Clonar o repositório
 
 ```bash
-git clone https://github.com/<teu-utilizador>/giro.git
+git clone https://github.com/17asura/giro.git
 cd giro
 ```
 

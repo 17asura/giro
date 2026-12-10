@@ -18,6 +18,7 @@ import {
   Stack,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
@@ -26,6 +27,7 @@ import {
   CalendarMonthRounded,
   ChevronLeftRounded,
   ChevronRightRounded,
+  CloseRounded,
   CreateNewFolderRounded,
   DarkModeRounded,
   DeleteOutlineRounded,
@@ -86,7 +88,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
-  collapsed,
+  collapsed: collapsedProp,
   onToggleCollapse,
   mobileOpen = false,
   onMobileClose,
@@ -118,6 +120,8 @@ export function Sidebar({
   onLogout,
 }: SidebarProps) {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const collapsed = isMobile ? false : collapsedProp;
   const width = collapsed ? 68 : 268;
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -408,12 +412,12 @@ export function Sidebar({
   const drawerContent = (
     <Box
       sx={{
-        width,
+        width: isMobile ? '100%' : width,
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
         bgcolor: 'background.paper',
-        borderRight: `1px solid ${theme.palette.divider}`,
+        borderRight: isMobile ? 'none' : `1px solid ${theme.palette.divider}`,
         transition: 'width 180ms cubic-bezier(0.22, 1, 0.36, 1)',
         overflowX: 'hidden',
         userSelect: 'none',
@@ -459,9 +463,13 @@ export function Sidebar({
         </Stack>
 
         {!collapsed && (
-          <Tooltip title="Recolher barra lateral ([)">
-            <IconButton size="small" onClick={onToggleCollapse} sx={{ color: 'text.secondary' }}>
-              <ChevronLeftRounded fontSize="small" />
+          <Tooltip title={isMobile ? 'Fechar menu' : 'Recolher barra lateral ([)'}>
+            <IconButton
+              size="small"
+              onClick={isMobile ? onMobileClose : onToggleCollapse}
+              sx={{ color: 'text.secondary' }}
+            >
+              {isMobile ? <CloseRounded fontSize="small" /> : <ChevronLeftRounded fontSize="small" />}
             </IconButton>
           </Tooltip>
         )}
@@ -495,7 +503,10 @@ export function Sidebar({
               fullWidth
               variant="contained"
               startIcon={<AddRounded />}
-              onClick={onOpenCreateIssue}
+              onClick={() => {
+                onOpenCreateIssue();
+                onMobileClose?.();
+              }}
               sx={{
                 py: 0.85,
                 justifyContent: 'space-between',
@@ -510,7 +521,10 @@ export function Sidebar({
             <Tooltip title="Paleta de Comandos (Ctrl+K)">
               <Button
                 variant="outlined"
-                onClick={onOpenCommandPalette}
+                onClick={() => {
+                  onOpenCommandPalette();
+                  onMobileClose?.();
+                }}
                 sx={{
                   minWidth: 42,
                   px: 1,
@@ -632,7 +646,10 @@ export function Sidebar({
               <Tooltip title="Novo Grupo / Pasta">
                 <IconButton
                   size="small"
-                  onClick={() => onOpenGroupModal(null, null)}
+                  onClick={() => {
+                    onOpenGroupModal(null, null);
+                    onMobileClose?.();
+                  }}
                   sx={{ p: 0.35, color: 'text.secondary' }}
                 >
                   <CreateNewFolderRounded sx={{ fontSize: 15 }} />
@@ -641,7 +658,10 @@ export function Sidebar({
               <Tooltip title="Novo Projeto (Scrum / Kanban / ITSM)">
                 <IconButton
                   size="small"
-                  onClick={() => onOpenProjectModal(null, null)}
+                  onClick={() => {
+                    onOpenProjectModal(null, null);
+                    onMobileClose?.();
+                  }}
                   sx={{ p: 0.35, color: 'text.secondary' }}
                 >
                   <AddRounded sx={{ fontSize: 16 }} />
@@ -724,7 +744,10 @@ export function Sidebar({
                 <MailOutlineRounded fontSize="small" />
               </Badge>
             }
-            onClick={onOpenInvites}
+            onClick={() => {
+              onOpenInvites();
+              onMobileClose?.();
+            }}
             sx={{
               justifyContent: 'flex-start',
               py: 0.7,
@@ -749,7 +772,10 @@ export function Sidebar({
             size="small"
             variant="outlined"
             startIcon={<ExploreRounded fontSize="small" />}
-            onClick={onOpenTour}
+            onClick={() => {
+              onOpenTour();
+              onMobileClose?.();
+            }}
             sx={{
               justifyContent: 'flex-start',
               py: 0.6,
@@ -793,24 +819,52 @@ export function Sidebar({
               </IconButton>
             </Tooltip>
             <Tooltip title="Convites de Equipa">
-              <IconButton size="small" onClick={onOpenInvites} sx={{ color: 'text.secondary' }}>
+              <IconButton
+                size="small"
+                onClick={() => {
+                  onOpenInvites();
+                  onMobileClose?.();
+                }}
+                sx={{ color: 'text.secondary' }}
+              >
                 <Badge badgeContent={pendingInvitesCount} color="primary">
                   <MailOutlineRounded fontSize="small" />
                 </Badge>
               </IconButton>
             </Tooltip>
             <Tooltip title="Tour Guiado da App">
-              <IconButton size="small" onClick={onOpenTour} sx={{ color: 'text.secondary' }}>
+              <IconButton
+                size="small"
+                onClick={() => {
+                  onOpenTour();
+                  onMobileClose?.();
+                }}
+                sx={{ color: 'text.secondary' }}
+              >
                 <ExploreRounded fontSize="small" />
               </IconButton>
             </Tooltip>
             <Tooltip title="Atalhos de Teclado (?)">
-              <IconButton size="small" onClick={onOpenShortcuts} sx={{ color: 'text.secondary' }}>
+              <IconButton
+                size="small"
+                onClick={() => {
+                  onOpenShortcuts();
+                  onMobileClose?.();
+                }}
+                sx={{ color: 'text.secondary' }}
+              >
                 <KeyboardRounded fontSize="small" />
               </IconButton>
             </Tooltip>
             <Tooltip title="Definições e Governação (,)">
-              <IconButton size="small" onClick={onOpenSettings} sx={{ color: 'text.secondary' }}>
+              <IconButton
+                size="small"
+                onClick={() => {
+                  onOpenSettings();
+                  onMobileClose?.();
+                }}
+                sx={{ color: 'text.secondary' }}
+              >
                 <SettingsRounded fontSize="small" />
               </IconButton>
             </Tooltip>
@@ -945,7 +999,7 @@ export function Sidebar({
         ModalProps={{ keepMounted: true }}
         sx={{
           display: { xs: 'block', md: 'none' },
-          '& .MuiDrawer-paper': { width: 268, boxSizing: 'border-box' },
+          '& .MuiDrawer-paper': { width: 268, maxWidth: '85vw', boxSizing: 'border-box' },
         }}
       >
         {drawerContent}
