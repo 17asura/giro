@@ -317,7 +317,7 @@ export function buildGiroTheme(
             color: isDark ? '#FFFFFF' : '#050A14',
             WebkitFontSmoothing: 'antialiased',
             MozOsxFontSmoothing: 'grayscale',
-            overflowX: 'hidden',
+            overflowX: 'clip',
           },
         },
       },

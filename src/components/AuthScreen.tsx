@@ -317,23 +317,39 @@ export function AuthScreen({
     const els = Array.from(document.querySelectorAll('.giro-reveal'));
     if (els.length === 0) return;
 
+    const revealAllVisible = () => {
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      for (const el of els) {
+        const rect = el.getBoundingClientRect();
+        if (rect.top < vh * 0.98) {
+          el.classList.add('is-visible');
+        }
+      }
+    };
+
     if (typeof IntersectionObserver === 'undefined') {
       els.forEach((el) => el.classList.add('is-visible'));
       return;
     }
 
+    revealAllVisible();
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
+          if (entry.isIntersecting || entry.boundingClientRect.top < window.innerHeight) {
             entry.target.classList.add('is-visible');
             observer.unobserve(entry.target);
           }
         }
       },
-      { threshold: 0.12 }
+      { threshold: 0.01, rootMargin: '0px 0px -24px 0px' }
     );
-    els.forEach((el) => observer.observe(el));
+    els.forEach((el) => {
+      if (!el.classList.contains('is-visible')) {
+        observer.observe(el);
+      }
+    });
     return () => observer.disconnect();
   }, []);
 
@@ -352,7 +368,10 @@ export function AuthScreen({
   }
 
   function scrollToSection(id: string) {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add('is-visible');
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -592,7 +611,7 @@ export function AuthScreen({
         minHeight: '100dvh',
         width: '100%',
         position: 'relative',
-        overflowX: 'hidden',
+        overflowX: 'clip',
         bgcolor: 'background.default',
         display: 'flex',
         flexDirection: 'column',
@@ -1339,6 +1358,7 @@ export function AuthScreen({
           mx: 'auto',
           px: { xs: 2, sm: 4, lg: 6 },
           py: { xs: 4, md: 7 },
+          scrollMarginTop: { xs: '72px', md: '80px' },
         }}
       >
         <Paper
@@ -1538,6 +1558,7 @@ export function AuthScreen({
           mx: 'auto',
           px: { xs: 2, sm: 4, lg: 6 },
           py: { xs: 3, md: 6 },
+          scrollMarginTop: { xs: '72px', md: '80px' },
         }}
       >
         <Box sx={{ textAlign: { xs: 'left', md: 'center' }, mb: 3.5 }}>
@@ -1645,6 +1666,7 @@ export function AuthScreen({
           mx: 'auto',
           px: { xs: 2, sm: 4, lg: 6 },
           py: { xs: 3, md: 6 },
+          scrollMarginTop: { xs: '72px', md: '80px' },
         }}
       >
         <Box sx={{ textAlign: { xs: 'left', md: 'center' }, mb: 3.5 }}>
@@ -1737,6 +1759,7 @@ export function AuthScreen({
           px: { xs: 2, sm: 4, lg: 6 },
           pt: { xs: 3, md: 5 },
           pb: { xs: 5, md: 7 },
+          scrollMarginTop: { xs: '72px', md: '80px' },
         }}
       >
         <Paper

@@ -1176,9 +1176,16 @@ export function App() {
       <CssBaseline />
       <GiroGradientDefs />
 
-      <Box className={`motion-${preferences.motionLevel}`} sx={{ height: '100dvh', width: '100%', overflow: 'hidden' }}>
+      <Box
+        className={`motion-${preferences.motionLevel}`}
+        sx={
+          currentUser
+            ? { height: '100dvh', width: '100%', overflow: 'hidden' }
+            : { minHeight: '100dvh', width: '100%', overflowX: 'clip' }
+        }
+      >
         {authChecking ? (
-          <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
+          <Box sx={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
             <CircularProgress color="primary" />
             <Typography variant="body2" color="text.secondary">
               A iniciar Giro...
