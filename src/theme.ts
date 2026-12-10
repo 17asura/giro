@@ -17,7 +17,7 @@ export const THEME_PALETTES: Record<ThemePaletteId, PaletteDefinition> = {
   azure: {
     id: 'azure',
     name: 'Giro Azul Elétrico',
-    description: '#007CFF puro com preto absoluto ou branco limpo',
+    description: 'Azul elétrico puro com preto absoluto ou branco limpo',
     primary: '#007CFF',
     secondary: '#38A3FF',
     gradientDark: 'linear-gradient(135deg, #007CFF 0%, #4DA6FF 100%)',
@@ -26,7 +26,7 @@ export const THEME_PALETTES: Record<ThemePaletteId, PaletteDefinition> = {
   arctic: {
     id: 'arctic',
     name: 'Azul Gelo & Contraste',
-    description: '#007CFF com degradé luminoso azul-celeste',
+    description: 'Azul luminoso com degradé celeste de alto contraste',
     primary: '#007CFF',
     secondary: '#66B5FF',
     gradientDark: 'linear-gradient(135deg, #007CFF 0%, #7CC4FF 100%)',
@@ -35,7 +35,7 @@ export const THEME_PALETTES: Record<ThemePaletteId, PaletteDefinition> = {
   cobalt: {
     id: 'cobalt',
     name: 'Azul Cobalto Profundo',
-    description: '#007CFF fundido com azul cobalto intenso',
+    description: 'Azul elétrico fundido com azul cobalto intenso',
     primary: '#007CFF',
     secondary: '#0052CC',
     gradientDark: 'linear-gradient(135deg, #007CFF 0%, #0047B3 100%)',

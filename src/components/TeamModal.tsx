@@ -230,8 +230,10 @@ export function TeamModal({
                         name: m.name,
                         email: m.email,
                         role: m.userRole,
+                        roleTitle: m.userRole,
                         initials: m.initials,
                         avatarColor: m.avatarColor,
+                        color: m.avatarColor,
                       }}
                       size={30}
                     />

@@ -36,12 +36,42 @@ export function parseCookies(req) {
   return cookies;
 }
 
-export function getSessionCookieHeader(token, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) {
+function isSecureRequest(req) {
+  if (!req) return false;
+  const proto = String(req.headers?.['x-forwarded-proto'] || '').toLowerCase();
+  if (proto.includes('https')) return true;
+  if (req.socket?.encrypted) return true;
+  const origin = String(req.headers?.origin || '').toLowerCase();
+  const referer = String(req.headers?.referer || '').toLowerCase();
+  return origin.startsWith('https://') || referer.startsWith('https://');
+}
+
+function extractSessionToken(req) {
+  const authHeader = String(req?.headers?.authorization || '');
+  if (authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const cookies = parseCookies(req);
+  return cookies[SESSION_COOKIE_NAME] || null;
+}
+
+export function getSessionCookieHeader(
+  token,
+  maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000),
+  req = null
+) {
   const encoded = encodeURIComponent(token);
+  if (isSecureRequest(req)) {
+    return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; SameSite=None; Secure; Partitioned; Max-Age=${maxAgeSeconds}`;
+  }
   return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
 }
 
-export function getClearSessionCookieHeader() {
+export function getClearSessionCookieHeader(req = null) {
+  if (isSecureRequest(req)) {
+    return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=None; Secure; Partitioned; Max-Age=0`;
+  }
   return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
@@ -59,8 +89,7 @@ export function createSession(db, userId) {
 }
 
 export function getAuthenticatedUser(db, req) {
-  const cookies = parseCookies(req);
-  const token = cookies[SESSION_COOKIE_NAME];
+  const token = extractSessionToken(req);
   if (!token) return null;
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
@@ -83,8 +112,7 @@ export function getAuthenticatedUser(db, req) {
 }
 
 export function deleteSessionByReq(db, req) {
-  const cookies = parseCookies(req);
-  const token = cookies[SESSION_COOKIE_NAME];
+  const token = extractSessionToken(req);
   if (!token) return;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
@@ -141,8 +169,10 @@ export function sanitizeUser(row) {
     name: row.name,
     email: row.email,
     role: row.role,
+    roleTitle: row.role,
     initials: row.initials,
     avatarColor: row.avatar_color,
+    color: row.avatar_color,
     onboardingCompleted: Boolean(row.onboarding_completed),
     preferences,
   };

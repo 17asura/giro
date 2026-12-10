@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
+  Avatar,
   Badge,
   Box,
+  Button,
   Chip,
   Collapse,
   Divider,
@@ -11,618 +13,943 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  Menu,
+  MenuItem,
   Stack,
   Tooltip,
   Typography,
-  alpha,
-  useTheme,
 } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
 import {
   AddRounded,
-  AutoAwesomeRounded,
   BoltRounded,
+  CalendarMonthRounded,
+  ChevronLeftRounded,
   ChevronRightRounded,
   CreateNewFolderRounded,
   DarkModeRounded,
+  DeleteOutlineRounded,
+  EditRounded,
   ExpandMoreRounded,
-  FolderOpenRounded,
+  ExploreRounded,
   FolderRounded,
   GroupAddRounded,
   HistoryRounded,
   InboxRounded,
+  InsightsRounded,
   KeyboardRounded,
   LayersRounded,
   LightModeRounded,
   LogoutRounded,
   MailOutlineRounded,
-  PlaylistAddCheckRounded,
+  MoreHorizRounded,
   RefreshRounded,
   SettingsRounded,
-  TuneRounded,
+  TimelineRounded,
   ViewKanbanRounded,
   ViewListRounded,
 } from '@mui/icons-material';
-import type {
-  Project,
-  ProjectGroup,
-  ScopeSelection,
-  ThemePaletteId,
-  User,
-  ViewMode,
-} from '../types';
-import { getPaletteGradient } from '../theme';
-import { GradientIcon, UserAvatar } from './Icons';
+import type { Project, ProjectGroup, ScopeSelection, User, ViewMode } from '../types';
+import { GiroLogo } from './Icons';
 
 interface SidebarProps {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
+  view: ViewMode;
+  onViewChange: (v: ViewMode) => void;
+  scope: ScopeSelection;
+  onScopeChange: (s: ScopeSelection) => void;
   groups: ProjectGroup[];
   projects: Project[];
-  scope: ScopeSelection;
-  onSelectScope: (scope: ScopeSelection) => void;
-  view: ViewMode;
-  onChangeView: (view: ViewMode) => void;
   triageCount: number;
-  urgentCount: number;
-  myCount: number;
   pendingInvitesCount: number;
-  onApplyPreset: (preset: 'mine' | 'urgent') => void;
-  activePreset: 'mine' | 'urgent' | null;
+  issueCountsByProject: Record<string, number>;
+  issueCountsByGroup: Record<string, number>;
+  totalIssuesCount: number;
   currentUser: User;
-  paletteId: ThemePaletteId;
   themeMode: 'dark' | 'light';
-  onToggleThemeMode: () => void;
+  onToggleTheme: () => void;
+  onOpenCreateIssue: () => void;
   onOpenCommandPalette: () => void;
-  onOpenNewGroup: (parentId: string | null) => void;
-  onEditGroup: (group: ProjectGroup) => void;
-  onOpenNewProject: (groupId: string | null) => void;
-  onEditProject: (project: Project) => void;
-  onOpenTeam: (project: Project) => void;
-  onOpenInvites: () => void;
   onOpenShortcuts: () => void;
   onOpenSettings: () => void;
+  onOpenTour: () => void;
+  onOpenInvites: () => void;
+  onOpenTeamModal: (project: Project) => void;
+  onOpenGroupModal: (group?: ProjectGroup | null, defaultParentId?: string | null) => void;
+  onDeleteGroup: (group: ProjectGroup) => void;
+  onOpenProjectModal: (project?: Project | null, defaultGroupId?: string | null) => void;
+  onDeleteProject: (project: Project) => void;
   onLogout: () => void;
-  collapsed: boolean;
-  isMobile: boolean;
-  mobileOpen: boolean;
-  onCloseMobile: () => void;
 }
 
 export function Sidebar({
+  collapsed,
+  onToggleCollapse,
+  mobileOpen = false,
+  onMobileClose,
+  view,
+  onViewChange,
+  scope,
+  onScopeChange,
   groups,
   projects,
-  scope,
-  onSelectScope,
-  view,
-  onChangeView,
   triageCount,
-  urgentCount,
-  myCount,
   pendingInvitesCount,
-  onApplyPreset,
-  activePreset,
+  issueCountsByProject,
+  issueCountsByGroup,
+  totalIssuesCount,
   currentUser,
-  paletteId,
   themeMode,
-  onToggleThemeMode,
+  onToggleTheme,
+  onOpenCreateIssue,
   onOpenCommandPalette,
-  onOpenNewGroup,
-  onEditGroup,
-  onOpenNewProject,
-  onEditProject,
-  onOpenTeam,
-  onOpenInvites,
   onOpenShortcuts,
   onOpenSettings,
+  onOpenTour,
+  onOpenInvites,
+  onOpenTeamModal,
+  onOpenGroupModal,
+  onDeleteGroup,
+  onOpenProjectModal,
+  onDeleteProject,
   onLogout,
-  collapsed,
-  isMobile,
-  mobileOpen,
-  onCloseMobile,
 }: SidebarProps) {
   const theme = useTheme();
-  const brandGradient = getPaletteGradient(paletteId, themeMode);
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    for (const g of groups) init[g.id] = true;
-    return init;
-  });
+  const width = collapsed ? 68 : 268;
 
-  function toggleGroupExpand(groupId: string, e: React.MouseEvent) {
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [groupMenu, setGroupMenu] = useState<{ el: HTMLElement; group: ProjectGroup } | null>(null);
+  const [projectMenu, setProjectMenu] = useState<{ el: HTMLElement; project: Project } | null>(null);
+
+  const isGroupExpanded = (groupId: string) => expandedGroups[groupId] ?? true;
+  const toggleGroupExpand = (groupId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setExpandedGroups((prev) => ({ ...prev, [groupId]: !(prev[groupId] ?? true) }));
-  }
+    setExpandedGroups((prev) => ({ ...prev, [groupId]: !isGroupExpanded(groupId) }));
+  };
 
-  const navItems: { id: ViewMode; label: string; icon: React.ReactNode; badge?: number; shortcut: string }[] = [
-    { id: 'triage', label: 'Triagem', icon: <InboxRounded fontSize="small" />, badge: triageCount, shortcut: 'G T' },
-    { id: 'board', label: 'Quadro', icon: <ViewKanbanRounded fontSize="small" />, shortcut: 'G B' },
-    { id: 'list', label: 'Lista', icon: <ViewListRounded fontSize="small" />, shortcut: 'G L' },
-    { id: 'sprints', label: 'Ciclos & Backlog', icon: <RefreshRounded fontSize="small" />, shortcut: 'G S' },
-    { id: 'history', label: 'Histórico', icon: <HistoryRounded fontSize="small" />, shortcut: 'G H' },
+  const navItems: {
+    id: ViewMode;
+    label: string;
+    shortcut: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }[] = [
+    {
+      id: 'triage',
+      label: 'Triagem',
+      shortcut: 'G T',
+      icon: <InboxRounded fontSize="small" />,
+      badge: triageCount,
+    },
+    {
+      id: 'board',
+      label: 'Quadro Kanban',
+      shortcut: 'G B',
+      icon: <ViewKanbanRounded fontSize="small" />,
+    },
+    {
+      id: 'list',
+      label: 'Lista',
+      shortcut: 'G L',
+      icon: <ViewListRounded fontSize="small" />,
+    },
+    {
+      id: 'roadmap',
+      label: 'Cronograma',
+      shortcut: 'G R',
+      icon: <TimelineRounded fontSize="small" />,
+    },
+    {
+      id: 'calendar',
+      label: 'Calendário',
+      shortcut: 'G C',
+      icon: <CalendarMonthRounded fontSize="small" />,
+    },
+    {
+      id: 'sprints',
+      label: 'Sprints & Ciclos',
+      shortcut: 'G S',
+      icon: <RefreshRounded fontSize="small" />,
+    },
+    {
+      id: 'reports',
+      label: 'Relatórios',
+      shortcut: 'G P',
+      icon: <InsightsRounded fontSize="small" />,
+    },
+    {
+      id: 'operations',
+      label: 'Operações & IA',
+      shortcut: 'G A',
+      icon: <BoltRounded fontSize="small" />,
+    },
+    {
+      id: 'history',
+      label: 'Histórico',
+      shortcut: 'G H',
+      icon: <HistoryRounded fontSize="small" />,
+    },
   ];
 
-  function renderGroupTree(parentId: string | null, depth: number) {
-    const childGroups = groups.filter((g) => g.parentId === parentId);
-    const childProjects = projects.filter((p) => p.groupId === parentId);
+  const rootGroups = groups.filter((g) => !g.parentId);
+  const ungroupedProjects = projects.filter((p) => !p.groupId);
+
+  const renderProjectItem = (p: Project, depth: number) => {
+    const active = scope.type === 'project' && scope.projectId === p.id;
+    const count = issueCountsByProject[p.id] || 0;
+    const isShared = (p.memberCount || 1) > 1;
 
     return (
-      <>
-        {childGroups.map((group) => {
-          const isExpanded = expandedGroups[group.id] ?? true;
-          const isSelected = scope.type === 'group' && scope.id === group.id;
-          const hasChildren =
-            groups.some((g) => g.parentId === group.id) ||
-            projects.some((p) => p.groupId === group.id);
-
-          return (
-            <Box key={group.id}>
-              <ListItemButton
-                selected={isSelected}
-                onClick={() => onSelectScope({ type: 'group', id: group.id })}
-                sx={{
-                  pl: 1 + depth * 1.5,
-                  pr: 0.75,
-                  py: 0.5,
-                  borderRadius: 2,
-                  mb: 0.25,
-                  '&.Mui-selected': {
-                    bgcolor: alpha(group.color, 0.16),
-                    '&:hover': { bgcolor: alpha(group.color, 0.22) },
-                  },
-                  '&:hover .group-actions': { opacity: 1 },
-                }}
-              >
-                <IconButton
-                  size="small"
-                  onClick={(e) => toggleGroupExpand(group.id, e)}
-                  sx={{ p: 0.25, mr: 0.5, color: 'text.secondary' }}
-                >
-                  {hasChildren ? (
-                    isExpanded ? (
-                      <ExpandMoreRounded sx={{ fontSize: 16 }} />
-                    ) : (
-                      <ChevronRightRounded sx={{ fontSize: 16 }} />
-                    )
-                  ) : (
-                    <Box sx={{ width: 16 }} />
-                  )}
-                </IconButton>
-
-                {isExpanded ? (
-                  <FolderOpenRounded sx={{ fontSize: 16, color: group.color, mr: 1 }} />
-                ) : (
-                  <FolderRounded sx={{ fontSize: 16, color: group.color, mr: 1 }} />
-                )}
-
-                <Typography
-                  variant="body2"
-                  noWrap
-                  sx={{ flex: 1, fontSize: 12.5, fontWeight: isSelected ? 700 : 600 }}
-                >
-                  {group.name}
-                </Typography>
-
-                <Stack
-                  direction="row"
-                  spacing={0.25}
-                  className="group-actions"
-                  sx={{ opacity: 0, transition: 'opacity 150ms' }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <Tooltip title="Novo projeto neste grupo">
-                    <IconButton size="small" onClick={() => onOpenNewProject(group.id)} sx={{ p: 0.3 }}>
-                      <AddRounded sx={{ fontSize: 14 }} />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="Novo subgrupo">
-                    <IconButton size="small" onClick={() => onOpenNewGroup(group.id)} sx={{ p: 0.3 }}>
-                      <CreateNewFolderRounded sx={{ fontSize: 14 }} />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="Editar grupo">
-                    <IconButton size="small" onClick={() => onEditGroup(group)} sx={{ p: 0.3 }}>
-                      <TuneRounded sx={{ fontSize: 14 }} />
-                    </IconButton>
-                  </Tooltip>
-                </Stack>
-              </ListItemButton>
-
-              <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                {renderGroupTree(group.id, depth + 1)}
-              </Collapse>
-            </Box>
-          );
-        })}
-
-        {childProjects.map((project) => {
-          const isSelected = scope.type === 'project' && scope.id === project.id;
-          return (
-            <ListItemButton
-              key={project.id}
-              selected={isSelected}
-              onClick={() => onSelectScope({ type: 'project', id: project.id })}
+      <Tooltip key={p.id} title={collapsed ? `${p.name} (${count})` : ''} placement="right">
+        <ListItemButton
+          selected={active}
+          onClick={() => {
+            onScopeChange({ type: 'project', projectId: p.id });
+            onMobileClose?.();
+          }}
+          sx={{
+            borderRadius: 1.5,
+            mb: 0.3,
+            minHeight: 34,
+            pl: collapsed ? 1.5 : 1.5 + depth * 1.6,
+            pr: 1,
+            justifyContent: collapsed ? 'center' : 'flex-start',
+            '&:hover .sidebar-item-actions': { opacity: 1 },
+          }}
+        >
+          <ListItemIcon sx={{ minWidth: collapsed ? 0 : 24 }}>
+            <Box
               sx={{
-                pl: 1.5 + depth * 1.5,
-                pr: 0.75,
-                py: 0.55,
-                borderRadius: 2,
-                mb: 0.25,
-                '&.Mui-selected': {
-                  bgcolor: alpha(project.color, 0.18),
-                  '&:hover': { bgcolor: alpha(project.color, 0.25) },
-                },
-                '&:hover .proj-actions': { opacity: 1 },
+                width: 18,
+                height: 18,
+                borderRadius: 1,
+                bgcolor: alpha(p.color, 0.16),
+                border: `1.5px solid ${p.color}`,
+                display: 'grid',
+                placeItems: 'center',
+                fontSize: '0.6rem',
+                fontWeight: 800,
+                color: p.color,
+                fontFamily: '"JetBrains Mono", monospace',
               }}
             >
-              <Box
-                sx={{
-                  width: 9,
-                  height: 9,
-                  borderRadius: 0.75,
-                  bgcolor: project.color,
-                  boxShadow: `0 0 8px ${alpha(project.color, 0.6)}`,
-                  mr: 1,
-                  flexShrink: 0,
+              {p.key.slice(0, 2)}
+            </Box>
+          </ListItemIcon>
+          {!collapsed && (
+            <>
+              <ListItemText
+                primary={p.name}
+                slotProps={{
+                  primary: {
+                    noWrap: true,
+                    sx: {
+                      fontSize: '0.79rem',
+                      fontWeight: active ? 700 : 500,
+                      color: active ? 'text.primary' : 'text.secondary',
+                    },
+                  },
                 }}
               />
+              {isShared && (
+                <Tooltip title={`Equipa: ${p.memberCount} membros`}>
+                  <Chip
+                    label={p.memberCount}
+                    size="small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenTeamModal(p);
+                    }}
+                    sx={{
+                      height: 17,
+                      fontSize: '0.62rem',
+                      fontWeight: 700,
+                       mr: 0.4,
+                      bgcolor: alpha(theme.palette.primary.main, 0.14),
+                      color: 'primary.main',
+                    }}
+                  />
+                </Tooltip>
+              )}
               <Typography
                 variant="caption"
-                className="font-mono"
-                color="text.secondary"
-                sx={{ mr: 0.75, fontSize: 11, fontWeight: 600 }}
+                sx={{
+                  fontFamily: '"JetBrains Mono", monospace',
+                  fontSize: '0.68rem',
+                  color: 'text.secondary',
+                  mr: 0.3,
+                }}
               >
-                {project.key}
+                {count}
               </Typography>
-              <Typography
-                variant="body2"
-                noWrap
-                sx={{ flex: 1, fontSize: 12.5, fontWeight: isSelected ? 700 : 500 }}
+              <IconButton
+                className="sidebar-item-actions"
+                size="small"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setProjectMenu({ el: e.currentTarget, project: p });
+                }}
+                sx={{
+                  opacity: 0,
+                  p: 0.3,
+                  transition: 'opacity 120ms ease',
+                }}
               >
-                {project.name}
-              </Typography>
-              <Stack
-                direction="row"
-                spacing={0.25}
-                className="proj-actions"
-                sx={{ opacity: 0, transition: 'opacity 150ms' }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <Tooltip title="Equipa & Convites">
-                  <IconButton size="small" onClick={() => onOpenTeam(project)} sx={{ p: 0.3 }}>
-                    <GroupAddRounded sx={{ fontSize: 14 }} />
-                  </IconButton>
-                </Tooltip>
-                {(project.myRole === 'owner' || project.myRole === 'admin') && (
-                  <Tooltip title="Definições do projeto">
-                    <IconButton size="small" onClick={() => onEditProject(project)} sx={{ p: 0.3 }}>
-                      <TuneRounded sx={{ fontSize: 14 }} />
-                    </IconButton>
-                  </Tooltip>
-                )}
-              </Stack>
-            </ListItemButton>
-          );
-        })}
-      </>
+                <MoreHorizRounded sx={{ fontSize: 15 }} />
+              </IconButton>
+            </>
+          )}
+        </ListItemButton>
+      </Tooltip>
     );
-  }
+  };
 
-  if (!isMobile && collapsed) {
+  const renderGroupNode = (group: ProjectGroup, depth = 0) => {
+    const childGroups = groups.filter((g) => g.parentId === group.id);
+    const groupProjects = projects.filter((p) => p.groupId === group.id);
+    const expanded = isGroupExpanded(group.id);
+    const active = scope.type === 'group' && scope.groupId === group.id;
+    const count = issueCountsByGroup[group.id] || 0;
+
     return (
-      <Box
-        component="aside"
-        sx={{
-          width: 62,
-          flexShrink: 0,
-          borderRight: 1,
-          borderColor: 'divider',
-          bgcolor: 'background.paper',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          py: 1.5,
-          gap: 1,
-        }}
-      >
-        <Tooltip title="Paleta de Comandos (Ctrl+K)" placement="right">
-          <IconButton
-            onClick={onOpenCommandPalette}
+      <Box key={group.id}>
+        <Tooltip title={collapsed ? `${group.name} (${count})` : ''} placement="right">
+          <ListItemButton
+            selected={active}
+            onClick={() => {
+              onScopeChange({ type: 'group', groupId: group.id });
+              onMobileClose?.();
+            }}
             sx={{
-              width: 40,
-              height: 40,
-              borderRadius: 2.5,
-              background: brandGradient,
-              color: '#fff',
+              borderRadius: 1.5,
+              mb: 0.3,
+              minHeight: 34,
+              pl: collapsed ? 1.5 : 1 + depth * 1.5,
+              pr: 1,
+              justifyContent: collapsed ? 'center' : 'flex-start',
+              '&:hover .sidebar-item-actions': { opacity: 1 },
             }}
           >
-            <BoltRounded />
-          </IconButton>
+            {!collapsed && (
+              <IconButton
+                size="small"
+                onClick={(e) => toggleGroupExpand(group.id, e)}
+                sx={{ p: 0.25, mr: 0.4, color: 'text.secondary' }}
+              >
+                {expanded ? (
+                  <ExpandMoreRounded sx={{ fontSize: 16 }} />
+                ) : (
+                  <ChevronRightRounded sx={{ fontSize: 16 }} />
+                )}
+              </IconButton>
+            )}
+            <ListItemIcon sx={{ minWidth: collapsed ? 0 : 22 }}>
+              <FolderRounded sx={{ fontSize: 17, color: group.color }} />
+            </ListItemIcon>
+            {!collapsed && (
+              <>
+                <ListItemText
+                  primary={group.name}
+                  slotProps={{
+                    primary: {
+                      noWrap: true,
+                      sx: {
+                        fontSize: '0.8rem',
+                        fontWeight: active ? 700 : 600,
+                        color: active ? 'text.primary' : 'text.secondary',
+                      },
+                    },
+                  }}
+                />
+                <Typography
+                  variant="caption"
+                  sx={{
+                    fontFamily: '"JetBrains Mono", monospace',
+                    fontSize: '0.68rem',
+                    color: 'text.secondary',
+                    mr: 0.3,
+                  }}
+                >
+                  {count}
+                </Typography>
+                <IconButton
+                  className="sidebar-item-actions"
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setGroupMenu({ el: e.currentTarget, group });
+                  }}
+                  sx={{
+                    opacity: 0,
+                    p: 0.3,
+                    transition: 'opacity 120ms ease',
+                  }}
+                >
+                  <MoreHorizRounded sx={{ fontSize: 15 }} />
+                </IconButton>
+              </>
+            )}
+          </ListItemButton>
         </Tooltip>
 
-        <Divider flexItem sx={{ my: 0.5 }} />
-
-        {navItems.map((item) => (
-          <Tooltip key={item.id} title={`${item.label} (${item.shortcut})`} placement="right">
-            <IconButton
-              onClick={() => onChangeView(item.id)}
-              color={view === item.id ? 'primary' : 'default'}
-              sx={{
-                borderRadius: 2.5,
-                bgcolor: view === item.id ? alpha(theme.palette.primary.main, 0.14) : 'transparent',
-              }}
-            >
-              <Badge badgeContent={item.badge || 0} color="secondary" max={99}>
-                {item.icon}
-              </Badge>
-            </IconButton>
-          </Tooltip>
-        ))}
-
-        <Box sx={{ mt: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-          <Tooltip title="Alternar tema Claro/Escuro" placement="right">
-            <IconButton onClick={onToggleThemeMode} size="small">
-              {themeMode === 'dark' ? <LightModeRounded fontSize="small" /> : <DarkModeRounded fontSize="small" />}
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Definições & Temas" placement="right">
-            <IconButton onClick={onOpenSettings} size="small">
-              <SettingsRounded fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          <UserAvatar user={currentUser} size={30} />
-        </Box>
+        {!collapsed && (
+          <Collapse in={expanded} timeout="auto" unmountOnExit>
+            {childGroups.map((cg) => renderGroupNode(cg, depth + 1))}
+            {groupProjects.map((p) => renderProjectItem(p, depth + 1))}
+          </Collapse>
+        )}
       </Box>
     );
-  }
+  };
 
-  const sidebarBody = (
+  const drawerContent = (
     <Box
-      component={isMobile ? 'div' : 'aside'}
       sx={{
-        width: 288,
+        width,
         height: '100%',
-        flexShrink: 0,
-        borderRight: isMobile ? 0 : 1,
-        borderColor: 'divider',
-        bgcolor: 'background.paper',
         display: 'flex',
         flexDirection: 'column',
+        bgcolor: 'background.paper',
+        borderRight: `1px solid ${theme.palette.divider}`,
+        transition: 'width 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+        overflowX: 'hidden',
         userSelect: 'none',
       }}
     >
-      <Box sx={{ px: 2, pt: 1.75, pb: 1.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-          <Box
-            sx={{
-              width: 34,
-              height: 34,
-              borderRadius: 2.25,
-              background: brandGradient,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#fff',
-              boxShadow: `0 6px 16px -3px ${alpha('#007CFF', 0.5)}`,
-            }}
-          >
-            <BoltRounded fontSize="small" />
-          </Box>
-          <Box>
-            <Typography variant="subtitle2" sx={{ fontWeight: 800, lineHeight: 1.1 }}>
-              Giro
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ fontSize: 10.5 }}>
-              #007CFF · Material UI
-            </Typography>
-          </Box>
+      {/* Workspace Brand Header */}
+      <Box
+        sx={{
+          px: collapsed ? 1.5 : 2,
+          py: 1.5,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: collapsed ? 'center' : 'space-between',
+          borderBottom: `1px solid ${theme.palette.divider}`,
+          minHeight: 58,
+        }}
+      >
+        <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+          <GiroLogo size={26} />
+          {!collapsed && (
+            <Box>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.1, letterSpacing: '-0.03em' }}>
+                  GIRO
+                </Typography>
+                <Chip
+                  label="AGILE SUITE"
+                  size="small"
+                  sx={{
+                    height: 17,
+                    fontSize: '0.6rem',
+                    fontWeight: 700,
+                    bgcolor: alpha(theme.palette.primary.main, 0.14),
+                    color: 'primary.main',
+                  }}
+                />
+              </Stack>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.67rem', display: 'block' }}>
+                Plataforma Ágil · Material UI
+              </Typography>
+            </Box>
+          )}
         </Stack>
 
-        <Tooltip title="Paleta de Comandos (Ctrl+K)">
-          <Chip
-            size="small"
-            label="⌘ K"
-            onClick={onOpenCommandPalette}
-            variant="outlined"
-            className="font-mono"
-            sx={{ fontSize: 11, height: 24, cursor: 'pointer' }}
-          />
-        </Tooltip>
+        {!collapsed && (
+          <Tooltip title="Recolher barra lateral ([)">
+            <IconButton size="small" onClick={onToggleCollapse} sx={{ color: 'text.secondary' }}>
+              <ChevronLeftRounded fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
       </Box>
 
-      <List dense sx={{ px: 1.25, py: 0.5 }}>
-        <Typography variant="overline" color="text.secondary" sx={{ px: 1, fontSize: 10, fontWeight: 700 }}>
-          Espaço de Trabalho
-        </Typography>
-        {navItems.map((item) => {
-          const active = view === item.id;
-          return (
-            <ListItemButton
-              key={item.id}
-              selected={active}
-              onClick={() => onChangeView(item.id)}
-              sx={{
-                borderRadius: 2,
-                py: 0.65,
-                mb: 0.25,
-                '&.Mui-selected': {
-                  bgcolor: alpha(theme.palette.primary.main, 0.14),
-                  color: 'primary.main',
-                  '& .MuiListItemIcon-root': { color: 'primary.main' },
-                },
-              }}
-            >
-              <ListItemIcon sx={{ minWidth: 30, color: 'text.secondary' }}>
-                {active ? <GradientIcon>{item.icon}</GradientIcon> : item.icon}
-              </ListItemIcon>
-              <ListItemText
-                primary={item.label}
-                slotProps={{ primary: { sx: { fontSize: 13, fontWeight: active ? 700 : 500 } } }}
-              />
-              {item.badge !== undefined && item.badge > 0 ? (
-                <Chip
-                  size="small"
-                  label={item.badge}
-                  color="secondary"
-                  sx={{ height: 20, fontSize: 11, fontWeight: 700 }}
-                />
-              ) : (
-                <Typography variant="caption" color="text.disabled" className="font-mono" sx={{ fontSize: 10 }}>
-                  {item.shortcut}
-                </Typography>
-              )}
-            </ListItemButton>
-          );
-        })}
-      </List>
-
-      <Divider sx={{ mx: 1.5, my: 0.5 }} />
-
-      <List dense sx={{ px: 1.25, py: 0.5 }}>
-        <Typography variant="overline" color="text.secondary" sx={{ px: 1, fontSize: 10, fontWeight: 700 }}>
-          Foco Rápido
-        </Typography>
-        <ListItemButton
-          selected={activePreset === 'mine'}
-          onClick={() => onApplyPreset('mine')}
-          sx={{ borderRadius: 2, py: 0.55 }}
-        >
-          <ListItemIcon sx={{ minWidth: 30 }}>
-            <AutoAwesomeRounded sx={{ fontSize: 17, color: theme.palette.primary.main }} />
-          </ListItemIcon>
-          <ListItemText
-            primary="As minhas tarefas"
-            slotProps={{ primary: { sx: { fontSize: 12.5, fontWeight: 500 } } }}
-          />
-          <Typography variant="caption" className="font-mono" color="text.secondary">
-            {myCount}
-          </Typography>
-        </ListItemButton>
-
-        <ListItemButton
-          selected={activePreset === 'urgent'}
-          onClick={() => onApplyPreset('urgent')}
-          sx={{ borderRadius: 2, py: 0.55 }}
-        >
-          <ListItemIcon sx={{ minWidth: 30 }}>
-            <PlaylistAddCheckRounded sx={{ fontSize: 17, color: '#ff1744' }} />
-          </ListItemIcon>
-          <ListItemText
-            primary="Urgentes abertas"
-            slotProps={{ primary: { sx: { fontSize: 12.5, fontWeight: 500 } } }}
-          />
-          <Typography variant="caption" className="font-mono" color="error.main" sx={{ fontWeight: 700 }}>
-            {urgentCount}
-          </Typography>
-        </ListItemButton>
-      </List>
-
-      <Divider sx={{ mx: 1.5, my: 0.5 }} />
-
-      <Box sx={{ flex: 1, overflowY: 'auto', px: 1.25, py: 0.5 }}>
-        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', px: 1, mb: 0.5 }}>
-          <Typography variant="overline" color="text.secondary" sx={{ fontSize: 10, fontWeight: 700 }}>
-            Grupos &amp; Projetos
-          </Typography>
-          <Stack direction="row" spacing={0.25}>
-            <Tooltip title="Novo Grupo de Projetos">
-              <IconButton size="small" onClick={() => onOpenNewGroup(null)} sx={{ p: 0.4 }}>
-                <CreateNewFolderRounded sx={{ fontSize: 16 }} />
+      {/* Primary CTA + Quick Search */}
+      <Box sx={{ p: collapsed ? 1 : 1.5 }}>
+        {collapsed ? (
+          <Stack spacing={1} sx={{ alignItems: "center" }}>
+            <Tooltip title="Expandir barra lateral ([)" placement="right">
+              <IconButton size="small" onClick={onToggleCollapse}>
+                <ChevronRightRounded fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Tooltip title="Novo Projeto">
-              <IconButton size="small" onClick={() => onOpenNewProject(null)} sx={{ p: 0.4 }}>
-                <AddRounded sx={{ fontSize: 16 }} />
+            <Tooltip title="Novo Item (C)" placement="right">
+              <IconButton
+                onClick={onOpenCreateIssue}
+                sx={{
+                  background: 'linear-gradient(135deg, #007CFF 0%, #0055CC 100%)',
+                  color: '#FFFFFF',
+                  '&:hover': { opacity: 0.92 },
+                }}
+              >
+                <AddRounded fontSize="small" />
               </IconButton>
             </Tooltip>
           </Stack>
-        </Stack>
+        ) : (
+          <Stack direction="row" spacing={1}>
+            <Button
+              fullWidth
+              variant="contained"
+              startIcon={<AddRounded />}
+              onClick={onOpenCreateIssue}
+              sx={{
+                py: 0.85,
+                justifyContent: 'space-between',
+                px: 1.5,
+              }}
+            >
+              <span>Novo Item</span>
+              <span className="kbd-chip" style={{ background: 'rgba(255,255,255,0.18)', color: '#fff', border: 'none' }}>
+                C
+              </span>
+            </Button>
+            <Tooltip title="Paleta de Comandos (Ctrl+K)">
+              <Button
+                variant="outlined"
+                onClick={onOpenCommandPalette}
+                sx={{
+                  minWidth: 42,
+                  px: 1,
+                  borderColor: theme.palette.divider,
+                  color: 'text.secondary',
+                }}
+              >
+                ⌘K
+              </Button>
+            </Tooltip>
+          </Stack>
+        )}
+      </Box>
 
-        <List dense disablePadding>
-          <ListItemButton
-            selected={scope.type === 'all'}
-            onClick={() => onSelectScope({ type: 'all' })}
-            sx={{ borderRadius: 2, py: 0.6, mb: 0.5 }}
+      {/* Scrollable Navigation + Hierarchy */}
+      <Box sx={{ flex: 1, overflowY: 'auto', px: 1 }}>
+        {/* Views Navigation */}
+        <List sx={{ py: 0.2 }}>
+          {navItems.map((item) => {
+            const active = view === item.id;
+            return (
+              <Tooltip key={item.id} title={collapsed ? `${item.label} (${item.shortcut})` : ''} placement="right">
+                <ListItemButton
+                  selected={active}
+                  onClick={() => {
+                    onViewChange(item.id);
+                    onMobileClose?.();
+                  }}
+                  sx={{
+                    borderRadius: 1.5,
+                    mb: 0.25,
+                    minHeight: 34,
+                    px: collapsed ? 1.5 : 1.5,
+                    justifyContent: collapsed ? 'center' : 'flex-start',
+                  }}
+                >
+                  <ListItemIcon
+                    sx={{
+                      minWidth: collapsed ? 0 : 30,
+                      color: active ? 'primary.main' : 'text.secondary',
+                    }}
+                  >
+                    {item.badge ? (
+                      <Badge badgeContent={item.badge} color="primary" max={99}>
+                        {item.icon}
+                      </Badge>
+                    ) : (
+                      item.icon
+                    )}
+                  </ListItemIcon>
+                  {!collapsed && (
+                    <>
+                      <ListItemText
+                        primary={item.label}
+                        slotProps={{
+                          primary: {
+                            sx: {
+                              fontSize: '0.8rem',
+                              fontWeight: active ? 700 : 500,
+                              color: active ? 'text.primary' : 'text.secondary',
+                            },
+                          },
+                        }}
+                      />
+                      {item.badge ? (
+                        <Chip
+                          label={item.badge}
+                          size="small"
+                          sx={{
+                            height: 18,
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            bgcolor: alpha(theme.palette.primary.main, 0.16),
+                            color: 'primary.main',
+                          }}
+                        />
+                      ) : (
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            fontFamily: '"JetBrains Mono", monospace',
+                            fontSize: '0.64rem',
+                            color: 'text.secondary',
+                            opacity: 0.7,
+                          }}
+                        >
+                          {item.shortcut}
+                        </Typography>
+                      )}
+                    </>
+                  )}
+                </ListItemButton>
+              </Tooltip>
+            );
+          })}
+        </List>
+
+        <Divider sx={{ my: 1 }} />
+
+        {/* Groups & Projects Tree Header */}
+        {!collapsed && (
+          <Stack
+            direction="row"
+            sx={{ justifyContent: "space-between", alignItems: "center", px: 1, py: 0.5 }}
           >
-            <ListItemIcon sx={{ minWidth: 28 }}>
-              <LayersRounded sx={{ fontSize: 16, color: 'text.secondary' }} />
-            </ListItemIcon>
-            <ListItemText
-              primary="Todos os Projetos"
-              slotProps={{ primary: { sx: { fontSize: 12.5, fontWeight: scope.type === 'all' ? 700 : 500 } } }}
-            />
-          </ListItemButton>
+            <Typography
+              variant="caption"
+              sx={{
+                fontWeight: 700,
+                letterSpacing: '0.07em',
+                textTransform: 'uppercase',
+                color: 'text.secondary',
+                fontSize: '0.66rem',
+              }}
+            >
+              Espaços & Projetos
+            </Typography>
+            <Stack direction="row" spacing={0.25}>
+              <Tooltip title="Novo Grupo / Pasta">
+                <IconButton
+                  size="small"
+                  onClick={() => onOpenGroupModal(null, null)}
+                  sx={{ p: 0.35, color: 'text.secondary' }}
+                >
+                  <CreateNewFolderRounded sx={{ fontSize: 15 }} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Novo Projeto (Scrum / Kanban / ITSM)">
+                <IconButton
+                  size="small"
+                  onClick={() => onOpenProjectModal(null, null)}
+                  sx={{ p: 0.35, color: 'text.secondary' }}
+                >
+                  <AddRounded sx={{ fontSize: 16 }} />
+                </IconButton>
+              </Tooltip>
+            </Stack>
+          </Stack>
+        )}
 
-          {renderGroupTree(null, 0)}
+        <List sx={{ py: 0.5 }}>
+          {/* All Projects Option */}
+          <Tooltip title={collapsed ? 'Todo o Espaço' : ''} placement="right">
+            <ListItemButton
+              selected={scope.type === 'all'}
+              onClick={() => {
+                onScopeChange({ type: 'all' });
+                onMobileClose?.();
+              }}
+              sx={{
+                borderRadius: 1.5,
+                mb: 0.4,
+                minHeight: 34,
+                px: 1.5,
+                justifyContent: collapsed ? 'center' : 'flex-start',
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: collapsed ? 0 : 28 }}>
+                <LayersRounded
+                  sx={{
+                    fontSize: 17,
+                    color: scope.type === 'all' ? 'primary.main' : 'text.secondary',
+                  }}
+                />
+              </ListItemIcon>
+              {!collapsed && (
+                <>
+                  <ListItemText
+                    primary="Todo o Espaço"
+                    slotProps={{
+                      primary: {
+                        sx: {
+                          fontSize: '0.8rem',
+                          fontWeight: scope.type === 'all' ? 700 : 500,
+                        },
+                      },
+                    }}
+                  />
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      fontFamily: '"JetBrains Mono", monospace',
+                      fontSize: '0.68rem',
+                      color: 'text.secondary',
+                    }}
+                  >
+                    {totalIssuesCount}
+                  </Typography>
+                </>
+              )}
+            </ListItemButton>
+          </Tooltip>
+
+          {/* Recursive Root Groups */}
+          {rootGroups.map((g) => renderGroupNode(g, 0))}
+
+          {/* Ungrouped Projects */}
+          {ungroupedProjects.map((p) => renderProjectItem(p, 0))}
         </List>
       </Box>
 
+      {/* Invitations Banner (when pending > 0) */}
+      {pendingInvitesCount > 0 && !collapsed && (
+        <Box sx={{ px: 1.5, pb: 1 }}>
+          <Button
+            fullWidth
+            size="small"
+            variant="outlined"
+            startIcon={
+              <Badge badgeContent={pendingInvitesCount} color="primary">
+                <MailOutlineRounded fontSize="small" />
+              </Badge>
+            }
+            onClick={onOpenInvites}
+            sx={{
+              justifyContent: 'flex-start',
+              py: 0.7,
+              px: 1.5,
+              borderRadius: 2,
+              borderColor: alpha(theme.palette.primary.main, 0.4),
+              bgcolor: alpha(theme.palette.primary.main, 0.08),
+              fontWeight: 700,
+              fontSize: '0.75rem',
+            }}
+          >
+            {pendingInvitesCount} Convite{pendingInvitesCount > 1 ? 's' : ''} de Equipa
+          </Button>
+        </Box>
+      )}
+
+      {/* Always-Available Guided Tour Button */}
+      {!collapsed && (
+        <Box sx={{ px: 1.5, pb: 1 }}>
+          <Button
+            fullWidth
+            size="small"
+            variant="outlined"
+            startIcon={<ExploreRounded fontSize="small" />}
+            onClick={onOpenTour}
+            sx={{
+              justifyContent: 'flex-start',
+              py: 0.6,
+              px: 1.4,
+              borderRadius: 1.8,
+              fontSize: '0.74rem',
+              fontWeight: 700,
+              borderColor: alpha(theme.palette.primary.main, 0.3),
+              color: 'primary.main',
+            }}
+          >
+            Tour Guiado da App
+          </Button>
+        </Box>
+      )}
+
+      {/* Footer Controls + Current User */}
       <Box
         sx={{
           p: 1.25,
-          borderTop: 1,
-          borderColor: 'divider',
-          bgcolor: alpha(theme.palette.action.hover, 0.25),
+          borderTop: `1px solid ${theme.palette.divider}`,
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          flexDirection: 'column',
           gap: 1,
         }}
       >
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
-          <UserAvatar user={currentUser} size={28} />
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="caption" noWrap sx={{ fontWeight: 700, display: 'block' }}>
-              {currentUser.name}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 10, display: 'block' }}>
-              {currentUser.role}
-            </Typography>
-          </Box>
+        <Stack
+          direction={collapsed ? 'column' : 'row'}
+          spacing={0.5} sx={{ justifyContent: "space-between", alignItems: "center" }}
+        >
+          <Stack direction={collapsed ? 'column' : 'row'} spacing={0.25} sx={{ alignItems: "center" }}>
+            <Tooltip
+              title={
+                themeMode === 'dark'
+                  ? 'Mudar para Tema Claro'
+                  : 'Mudar para Tema Escuro'
+              }
+            >
+              <IconButton size="small" onClick={onToggleTheme} sx={{ color: 'text.secondary' }}>
+                {themeMode === 'dark' ? <LightModeRounded fontSize="small" /> : <DarkModeRounded fontSize="small" />}
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Convites de Equipa">
+              <IconButton size="small" onClick={onOpenInvites} sx={{ color: 'text.secondary' }}>
+                <Badge badgeContent={pendingInvitesCount} color="primary">
+                  <MailOutlineRounded fontSize="small" />
+                </Badge>
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Tour Guiado da App">
+              <IconButton size="small" onClick={onOpenTour} sx={{ color: 'text.secondary' }}>
+                <ExploreRounded fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Atalhos de Teclado (?)">
+              <IconButton size="small" onClick={onOpenShortcuts} sx={{ color: 'text.secondary' }}>
+                <KeyboardRounded fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Definições e Governação (,)">
+              <IconButton size="small" onClick={onOpenSettings} sx={{ color: 'text.secondary' }}>
+                <SettingsRounded fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </Stack>
+
+          <Tooltip title="Terminar Sessão">
+            <IconButton size="small" onClick={onLogout} sx={{ color: 'text.secondary' }}>
+              <LogoutRounded fontSize="small" />
+            </IconButton>
+          </Tooltip>
         </Stack>
 
-        <Stack direction="row" spacing={0.25} sx={{ flexShrink: 0 }}>
-          <Tooltip title="Convites de Projeto">
-            <IconButton size="small" onClick={onOpenInvites}>
-              <Badge badgeContent={pendingInvitesCount} color="primary" max={9}>
-                <MailOutlineRounded sx={{ fontSize: 16 }} />
-              </Badge>
-            </IconButton>
-          </Tooltip>
-          <Tooltip title={themeMode === 'dark' ? 'Tema Claro (#007CFF + Branco)' : 'Tema Escuro (#007CFF + Preto)'}>
-            <IconButton size="small" onClick={onToggleThemeMode}>
-              {themeMode === 'dark' ? <LightModeRounded sx={{ fontSize: 16 }} /> : <DarkModeRounded sx={{ fontSize: 16 }} />}
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Atalhos (?)">
-            <IconButton size="small" onClick={onOpenShortcuts}>
-              <KeyboardRounded sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Definições & Temas">
-            <IconButton size="small" onClick={onOpenSettings}>
-              <SettingsRounded sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Terminar Sessão">
-            <IconButton size="small" onClick={onLogout} color="error">
-              <LogoutRounded sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Tooltip>
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ alignItems: "center",
+            px: collapsed ? 0 : 0.75,
+            py: 0.5,
+            justifyContent: collapsed ? 'center' : 'flex-start',
+          }}
+        >
+          <Avatar
+            sx={{
+              width: 26,
+              height: 26,
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              bgcolor: currentUser.color,
+              color: '#FFFFFF',
+            }}
+          >
+            {currentUser.initials}
+          </Avatar>
+          {!collapsed && (
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: '0.76rem', fontWeight: 700, lineHeight: 1.2 }}>
+                {currentUser.name}
+              </Typography>
+              <Typography variant="caption" noWrap sx={{ fontSize: '0.66rem', color: 'text.secondary', display: 'block' }}>
+                {currentUser.roleTitle}
+              </Typography>
+            </Box>
+          )}
         </Stack>
       </Box>
+
+      {/* Group Context Menu */}
+      <Menu
+        anchorEl={groupMenu?.el}
+        open={Boolean(groupMenu)}
+        onClose={() => setGroupMenu(null)}
+      >
+        <MenuItem
+          onClick={() => {
+            if (groupMenu) onOpenProjectModal(null, groupMenu.group.id);
+            setGroupMenu(null);
+          }}
+        >
+          <AddRounded fontSize="small" sx={{ mr: 1 }} /> Novo Projeto neste Grupo
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            if (groupMenu) onOpenGroupModal(null, groupMenu.group.id);
+            setGroupMenu(null);
+          }}
+        >
+          <CreateNewFolderRounded fontSize="small" sx={{ mr: 1 }} /> Novo Subgrupo
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            if (groupMenu) onOpenGroupModal(groupMenu.group, groupMenu.group.parentId);
+            setGroupMenu(null);
+          }}
+        >
+          <EditRounded fontSize="small" sx={{ mr: 1 }} /> Editar Grupo
+        </MenuItem>
+        <Divider />
+        <MenuItem
+          onClick={() => {
+            if (groupMenu) onDeleteGroup(groupMenu.group);
+            setGroupMenu(null);
+          }}
+          sx={{ color: 'error.main' }}
+        >
+          <DeleteOutlineRounded fontSize="small" sx={{ mr: 1 }} /> Eliminar Grupo
+        </MenuItem>
+      </Menu>
+
+      {/* Project Context Menu */}
+      <Menu
+        anchorEl={projectMenu?.el}
+        open={Boolean(projectMenu)}
+        onClose={() => setProjectMenu(null)}
+      >
+        <MenuItem
+          onClick={() => {
+            if (projectMenu) onOpenTeamModal(projectMenu.project);
+            setProjectMenu(null);
+          }}
+        >
+          <GroupAddRounded fontSize="small" sx={{ mr: 1 }} /> Equipa & Permissões
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            if (projectMenu) onOpenProjectModal(projectMenu.project, projectMenu.project.groupId);
+            setProjectMenu(null);
+          }}
+        >
+          <EditRounded fontSize="small" sx={{ mr: 1 }} /> Configurar Projeto & Workflow
+        </MenuItem>
+        <Divider />
+        <MenuItem
+          onClick={() => {
+            if (projectMenu) onDeleteProject(projectMenu.project);
+            setProjectMenu(null);
+          }}
+          sx={{ color: 'error.main' }}
+        >
+          <DeleteOutlineRounded fontSize="small" sx={{ mr: 1 }} /> Eliminar Projeto
+        </MenuItem>
+      </Menu>
     </Box>
   );
 
-  if (isMobile) {
-    return (
+  return (
+    <>
+      <Box sx={{ display: { xs: 'none', md: 'block' }, flexShrink: 0 }}>{drawerContent}</Box>
       <Drawer
-        anchor="left"
+        variant="temporary"
         open={mobileOpen}
-        onClose={onCloseMobile}
-        slotProps={{ paper: { sx: { width: 288, bgcolor: 'background.paper' } } }}
+        onClose={onMobileClose}
+        ModalProps={{ keepMounted: true }}
+        sx={{
+          display: { xs: 'block', md: 'none' },
+          '& .MuiDrawer-paper': { width: 268, boxSizing: 'border-box' },
+        }}
       >
-        {sidebarBody}
+        {drawerContent}
       </Drawer>
-    );
-  }
-
-  return sidebarBody;
+    </>
+  );
 }

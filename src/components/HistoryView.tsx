@@ -48,12 +48,17 @@ interface HistoryViewProps {
 }
 
 const ENTITY_META: Record<AuditEntityType, { label: string; color: string; icon: React.ReactNode }> = {
-  issue: { label: 'Tarefa', color: '#007CFF', icon: <AssignmentRounded sx={{ fontSize: 15 }} /> },
+  issue: { label: 'Item / Ticket', color: '#007CFF', icon: <AssignmentRounded sx={{ fontSize: 15 }} /> },
   project: { label: 'Projeto', color: '#38A3FF', icon: <LayersRounded sx={{ fontSize: 15 }} /> },
   group: { label: 'Grupo', color: '#0052CC', icon: <FolderRounded sx={{ fontSize: 15 }} /> },
-  sprint: { label: 'Ciclo', color: '#00B8D9', icon: <RefreshRounded sx={{ fontSize: 15 }} /> },
+  sprint: { label: 'Sprint / Ciclo', color: '#00B8D9', icon: <RefreshRounded sx={{ fontSize: 15 }} /> },
   member: { label: 'Membro', color: '#00C853', icon: <GroupRounded sx={{ fontSize: 15 }} /> },
   invitation: { label: 'Convite', color: '#FF9100', icon: <MailOutlineRounded sx={{ fontSize: 15 }} /> },
+  release: { label: 'Versão / Release', color: '#10B981', icon: <LayersRounded sx={{ fontSize: 15 }} /> },
+  automation: { label: 'Automação', color: '#A855F7', icon: <RefreshRounded sx={{ fontSize: 15 }} /> },
+  form: { label: 'Formulário', color: '#06B6D4', icon: <AssignmentRounded sx={{ fontSize: 15 }} /> },
+  kb: { label: 'Base Conhecimento', color: '#F59E0B', icon: <FolderRounded sx={{ fontSize: 15 }} /> },
+  workflow: { label: 'Workflow', color: '#3B82F6', icon: <AccountTreeRounded sx={{ fontSize: 15 }} /> },
 };
 
 function getInitials(name: string): string {
@@ -110,9 +115,9 @@ export function HistoryView({
   // Elements inside the currently selected group (if scope is group or project inside a group)
   const activeGroupId =
     scope.type === 'group'
-      ? scope.id
+      ? scope.groupId || scope.id || null
       : scope.type === 'project'
-      ? projectMap.get(scope.id)?.groupId || null
+      ? projectMap.get(scope.projectId || scope.id || '')?.groupId || null
       : null;
 
   const groupElements = useMemo(() => {
@@ -140,7 +145,7 @@ export function HistoryView({
       if (entityFilter !== 'all' && log.entityType !== entityFilter) return false;
       if (actorFilter !== 'all' && log.actorId !== actorFilter) return false;
       if (q) {
-        const proj = projectMap.get(log.projectId);
+        const proj = projectMap.get(log.projectId || '');
         const hay = [
           log.actorName,
           log.actorEmail,
@@ -204,8 +209,8 @@ export function HistoryView({
                   size="small"
                   icon={<FolderRounded sx={{ fontSize: 14, color: `${g.color} !important` }} />}
                   label={`Grupo: ${g.name}`}
-                  onClick={() => onSelectScope({ type: 'group', id: g.id })}
-                  variant={scope.type === 'group' && scope.id === g.id ? 'filled' : 'outlined'}
+                  onClick={() => onSelectScope({ type: 'group', groupId: g.id })}
+                  variant={scope.type === 'group' && (scope.groupId === g.id || scope.id === g.id) ? 'filled' : 'outlined'}
                   sx={{ cursor: 'pointer', fontSize: 11.5 }}
                 />
               ))}
@@ -214,9 +219,9 @@ export function HistoryView({
                   key={p.id}
                   size="small"
                   label={`${p.key} · ${p.name}`}
-                  onClick={() => onSelectScope({ type: 'project', id: p.id })}
-                  variant={scope.type === 'project' && scope.id === p.id ? 'filled' : 'outlined'}
-                  color={scope.type === 'project' && scope.id === p.id ? 'primary' : 'default'}
+                  onClick={() => onSelectScope({ type: 'project', projectId: p.id })}
+                  variant={scope.type === 'project' && (scope.projectId === p.id || scope.id === p.id) ? 'filled' : 'outlined'}
+                  color={scope.type === 'project' && (scope.projectId === p.id || scope.id === p.id) ? 'primary' : 'default'}
                   className="font-mono"
                   sx={{ cursor: 'pointer', fontSize: 11.5 }}
                 />
@@ -254,13 +259,17 @@ export function HistoryView({
             }}
           />
 
-          <FormControl size="small" sx={{ minWidth: { xs: '48%', sm: 160 } }}>
+          <FormControl size="small" sx={{ minWidth: { xs: '48%', sm: 175 } }}>
             <Select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)}>
               <MenuItem value="all">Elemento: Todos</MenuItem>
-              <MenuItem value="issue">Tarefas</MenuItem>
+              <MenuItem value="issue">Itens / Tickets</MenuItem>
               <MenuItem value="project">Projetos</MenuItem>
               <MenuItem value="group">Grupos</MenuItem>
-              <MenuItem value="sprint">Ciclos</MenuItem>
+              <MenuItem value="sprint">Sprints / Ciclos</MenuItem>
+              <MenuItem value="release">Versões / Releases</MenuItem>
+              <MenuItem value="automation">Automações</MenuItem>
+              <MenuItem value="form">Formulários</MenuItem>
+              <MenuItem value="kb">Base de Conhecimento</MenuItem>
               <MenuItem value="member">Membros</MenuItem>
               <MenuItem value="invitation">Convites</MenuItem>
             </Select>

@@ -15,8 +15,71 @@ export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
+export const DEFAULT_WORKFLOW_CONFIG = {
+  requireApprovalOnReview: false,
+  autoAssignCreatorOnInProgress: false,
+  lockDoneIssues: false,
+  allowedTransitions: {
+    triage: ['todo', 'in_progress', 'canceled'],
+    todo: ['triage', 'in_progress', 'canceled'],
+    in_progress: ['todo', 'in_review', 'done', 'canceled'],
+    in_review: ['in_progress', 'done', 'canceled'],
+    done: ['in_review', 'in_progress'],
+    canceled: ['triage', 'todo'],
+  },
+};
+
+export const DEFAULT_PROJECT_INTEGRATIONS = [
+  {
+    id: 'int-confluence',
+    provider: 'confluence',
+    name: 'Confluence Docs & Base de Conhecimento',
+    connected: true,
+    targetUrl: 'https://confluence.workspace.local/spaces/GIRO',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'int-github',
+    provider: 'github',
+    name: 'Git / Repositório & Pull Requests',
+    connected: true,
+    targetUrl: 'https://github.com/org/giro-core',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'int-figma',
+    provider: 'figma',
+    name: 'Figma Design System',
+    connected: true,
+    targetUrl: 'https://figma.com/file/giro-design-system',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'int-slack',
+    provider: 'slack',
+    name: 'Slack #engenharia-alertas',
+    connected: false,
+    targetUrl: 'https://slack.com/app_redirect?channel=engenharia',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'int-loom',
+    provider: 'loom',
+    name: 'Loom Video Demos',
+    connected: false,
+    targetUrl: 'https://loom.com/share/workspace',
+    updatedAt: new Date().toISOString(),
+  },
+];
+
+function ensureColumn(tableName, colName, colDef) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  if (!cols.some((c) => c.name === colName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef}`);
+  }
+}
+
 export function initSchema() {
-  // Check if migrating from v2 (missing project_members or onboarding_completed)
   const membersTable = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='project_members'")
     .get();
@@ -81,8 +144,12 @@ export function initSchema() {
       name TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       color TEXT NOT NULL DEFAULT '#007CFF',
+      template TEXT NOT NULL DEFAULT 'scrum',
+      management_style TEXT NOT NULL DEFAULT 'team_managed',
       wip_in_progress INTEGER NOT NULL DEFAULT 4,
       wip_in_review INTEGER NOT NULL DEFAULT 3,
+      workflow_json TEXT NOT NULL DEFAULT '{}',
+      integrations_json TEXT NOT NULL DEFAULT '[]',
       next_number INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       FOREIGN KEY (group_id) REFERENCES project_groups(id) ON DELETE SET NULL
@@ -133,6 +200,56 @@ export function initSchema() {
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS releases (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'unreleased',
+      release_date TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS automations (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      trigger_type TEXT NOT NULL,
+      condition_type TEXT NOT NULL DEFAULT 'always',
+      action_type TEXT NOT NULL,
+      action_payload TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      runs_count INTEGER NOT NULL DEFAULT 0,
+      last_run_at TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS intake_forms (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      default_type TEXT NOT NULL DEFAULT 'service_request',
+      default_priority TEXT NOT NULL DEFAULT 'medium',
+      fields_json TEXT NOT NULL DEFAULT '[]',
+      submissions_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS kb_articles (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Processos Ágeis',
+      content TEXT NOT NULL DEFAULT '',
+      linked_issues_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS issues (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -142,13 +259,24 @@ export function initSchema() {
       status TEXT NOT NULL DEFAULT 'todo',
       priority TEXT NOT NULL DEFAULT 'medium',
       type TEXT NOT NULL DEFAULT 'feature',
+      epic_id TEXT,
+      release_id TEXT,
       assignee_id TEXT,
+      reporter_id TEXT,
       sprint_id TEXT,
       estimate INTEGER,
+      time_spent_hours REAL NOT NULL DEFAULT 0,
+      time_estimate_hours REAL,
+      start_date TEXT,
       due_date TEXT,
+      component TEXT NOT NULL DEFAULT '',
+      environment TEXT NOT NULL DEFAULT '',
+      approval_status TEXT NOT NULL DEFAULT 'none',
       labels_json TEXT NOT NULL DEFAULT '[]',
       subtasks_json TEXT NOT NULL DEFAULT '[]',
       blocked_by_json TEXT NOT NULL DEFAULT '[]',
+      links_json TEXT NOT NULL DEFAULT '[]',
+      attachments_json TEXT NOT NULL DEFAULT '[]',
       position REAL NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
@@ -184,6 +312,35 @@ export function initSchema() {
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
   `);
+
+  // Safe migrations for existing giro.db tables
+  ensureColumn('projects', 'template', "TEXT NOT NULL DEFAULT 'scrum'");
+  ensureColumn('projects', 'management_style', "TEXT NOT NULL DEFAULT 'team_managed'");
+  ensureColumn('projects', 'workflow_json', "TEXT NOT NULL DEFAULT '{}'");
+  ensureColumn('projects', 'integrations_json', "TEXT NOT NULL DEFAULT '[]'");
+
+  ensureColumn('issues', 'epic_id', 'TEXT');
+  ensureColumn('issues', 'release_id', 'TEXT');
+  ensureColumn('issues', 'reporter_id', 'TEXT');
+  ensureColumn('issues', 'time_spent_hours', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('issues', 'time_estimate_hours', 'REAL');
+  ensureColumn('issues', 'start_date', 'TEXT');
+  ensureColumn('issues', 'component', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('issues', 'environment', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('issues', 'approval_status', "TEXT NOT NULL DEFAULT 'none'");
+  ensureColumn('issues', 'links_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('issues', 'attachments_json', "TEXT NOT NULL DEFAULT '[]'");
+
+  // Ensure existing rows have no mention of #007CFF or literal hex codes in titles/goals
+  db.prepare(
+    "UPDATE sprints SET goal = REPLACE(goal, '#007CFF', 'Azul Elétrico') WHERE goal LIKE '%#007CFF%'"
+  ).run();
+  db.prepare(
+    "UPDATE issues SET title = REPLACE(title, '#007CFF', 'Azul Elétrico'), description = REPLACE(description, '#007CFF', 'Azul Elétrico') WHERE title LIKE '%#007CFF%' OR description LIKE '%#007CFF%'"
+  ).run();
+  db.prepare(
+    "UPDATE project_audit_logs SET summary = REPLACE(summary, '#007CFF', 'Azul Elétrico'), changes_json = REPLACE(changes_json, '#007CFF', 'Azul Elétrico') WHERE summary LIKE '%#007CFF%' OR changes_json LIKE '%#007CFF%'"
+  ).run();
 }
 
 function nowOffset(minutesAgo = 0) {
@@ -198,12 +355,20 @@ function dayOffset(days) {
 
 export function seedIfEmpty(force = false) {
   const count = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
-  if (count > 0 && !force) return;
+  if (count > 0 && !force) {
+    // Also ensure demo projects have Jira entities seeded if upgrading from v1
+    seedJiraExtrasForDemoIfEmpty();
+    return;
+  }
 
   if (force) {
     db.exec(`
       DELETE FROM activities;
       DELETE FROM issues;
+      DELETE FROM kb_articles;
+      DELETE FROM intake_forms;
+      DELETE FROM automations;
+      DELETE FROM releases;
       DELETE FROM sprints;
       DELETE FROM labels;
       DELETE FROM project_invitations;
@@ -238,16 +403,15 @@ export function seedIfEmpty(force = false) {
     { id: 'l3', name: 'Segurança', color: '#FF3B5C' },
     { id: 'l4', name: 'API', color: '#0052CC' },
     { id: 'l5', name: 'Atalhos', color: '#00B8D9' },
-    { id: 'l6', name: 'Dívida Técnica', color: '#64748B' },
+    { id: 'l6', name: 'ITSM & SLA', color: '#FF9100' },
   ];
   const insertLabel = db.prepare('INSERT INTO labels (id, name, color) VALUES (?, ?, ?)');
   for (const l of labels) insertLabel.run(l.id, l.name, l.color);
 
-  // Demo groups & projects belong ONLY to the demo team (u1..u4), NOT to newly registered accounts!
   const groups = [
     { id: 'g-eng', owner_id: 'u1', name: 'Engenharia', description: 'Produtos e infraestrutura', color: '#007CFF', parent_id: null, position: 100 },
     { id: 'g-prod', owner_id: 'u1', name: 'Produto Core', description: 'Interface Material UI', color: '#38A3FF', parent_id: 'g-eng', position: 100 },
-    { id: 'g-plat', owner_id: 'u1', name: 'Plataforma & API', description: 'Persistência e segurança', color: '#0052CC', parent_id: 'g-eng', position: 200 },
+    { id: 'g-plat', owner_id: 'u1', name: 'Plataforma & ITSM', description: 'Persistência, segurança e operações', color: '#0052CC', parent_id: 'g-eng', position: 200 },
   ];
   const insertGroup = db.prepare(
     'INSERT INTO project_groups (id, owner_id, name, description, color, icon, parent_id, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -257,14 +421,53 @@ export function seedIfEmpty(force = false) {
   }
 
   const projects = [
-    { id: 'p1', group_id: 'g-prod', key: 'GIR', name: 'Giro Core', description: 'Aplicação principal', color: '#007CFF', wip_in_progress: 4, wip_in_review: 3, next_number: 5 },
-    { id: 'p2', group_id: 'g-plat', key: 'API', name: 'Sync & Auth', description: 'Permissões e SQLite', color: '#0052CC', wip_in_progress: 3, wip_in_review: 2, next_number: 3 },
+    {
+      id: 'p1',
+      group_id: 'g-prod',
+      key: 'GIR',
+      name: 'Giro Core',
+      description: 'Plataforma ágil Scrum & Kanban com Material UI',
+      color: '#007CFF',
+      template: 'scrum',
+      management_style: 'team_managed',
+      wip_in_progress: 4,
+      wip_in_review: 3,
+      next_number: 7,
+    },
+    {
+      id: 'p2',
+      group_id: 'g-plat',
+      key: 'API',
+      name: 'Sync, Auth & ITSM',
+      description: 'Segurança, Service Management e Automações',
+      color: '#0052CC',
+      template: 'itsm',
+      management_style: 'company_managed',
+      wip_in_progress: 3,
+      wip_in_review: 2,
+      next_number: 4,
+    },
   ];
   const insertProject = db.prepare(
-    'INSERT INTO projects (id, group_id, key, name, description, color, wip_in_progress, wip_in_review, next_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO projects (id, group_id, key, name, description, color, template, management_style, wip_in_progress, wip_in_review, workflow_json, integrations_json, next_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   for (const p of projects) {
-    insertProject.run(p.id, p.group_id, p.key, p.name, p.description, p.color, p.wip_in_progress, p.wip_in_review, p.next_number, nowOffset(60 * 24 * 14));
+    insertProject.run(
+      p.id,
+      p.group_id,
+      p.key,
+      p.name,
+      p.description,
+      p.color,
+      p.template,
+      p.management_style,
+      p.wip_in_progress,
+      p.wip_in_review,
+      JSON.stringify(DEFAULT_WORKFLOW_CONFIG),
+      JSON.stringify(DEFAULT_PROJECT_INTEGRATIONS),
+      p.next_number,
+      nowOffset(60 * 24 * 14)
+    );
   }
 
   const insertMember = db.prepare(
@@ -278,8 +481,9 @@ export function seedIfEmpty(force = false) {
   }
 
   const sprints = [
-    { id: 's1', project_id: 'p1', name: 'Ciclo 14 · Velocidade Azul', goal: 'Polimento total do tema #007CFF e permissões.', status: 'active', start_date: dayOffset(-4), end_date: dayOffset(10) },
-    { id: 's2', project_id: 'p2', name: 'Ciclo 08 · Segurança & Convites', goal: 'RBAC completo e convites por email.', status: 'active', start_date: dayOffset(-3), end_date: dayOffset(11) },
+    { id: 's1', project_id: 'p1', name: 'Ciclo 14 · Velocidade Ágil', goal: 'Polimento total da interface Material UI, JQL e permissões.', status: 'active', start_date: dayOffset(-4), end_date: dayOffset(10) },
+    { id: 's2', project_id: 'p2', name: 'Ciclo 08 · Segurança & ITSM', goal: 'RBAC completo, automações sem código e convites por email.', status: 'active', start_date: dayOffset(-3), end_date: dayOffset(11) },
+    { id: 's0', project_id: 'p1', name: 'Ciclo 13 · Fundação', goal: 'Estrutura de grupos hierárquicos e quadro Kanban.', status: 'completed', start_date: dayOffset(-18), end_date: dayOffset(-5) },
   ];
   const insertSprint = db.prepare(
     'INSERT INTO sprints (id, project_id, name, goal, status, start_date, end_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -289,28 +493,244 @@ export function seedIfEmpty(force = false) {
   }
 
   const issues = [
-    { id: 'i1', project_id: 'p1', key: 'GIR-1', title: 'Sistema de permissões por função e convites', description: 'Owner, Admin, Editor e Observador com flag can_invite.', status: 'done', priority: 'high', type: 'feature', assignee_id: 'u1', sprint_id: 's1', estimate: 5, due_date: dayOffset(-1), labels: ['l3', 'l4'], subtasks: [{ id: 'st1', title: 'RBAC no servidor', done: true }, { id: 'st2', title: 'Gestão de membros na UI', done: true }], blocked_by: [], position: 100 },
-    { id: 'i2', project_id: 'p1', key: 'GIR-2', title: 'Paleta #007CFF Preto/Branco com ícones em gradiente', description: 'Coerência visual total nos temas claro e escuro.', status: 'in_progress', priority: 'urgent', type: 'improvement', assignee_id: 'u2', sprint_id: 's1', estimate: 3, due_date: dayOffset(2), labels: ['l2'], subtasks: [], blocked_by: [], position: 100 },
-    { id: 'i3', project_id: 'p1', key: 'GIR-3', title: 'Tour interativo para novas contas antes de iniciar vazio', description: 'Explicar funcionalidades e oferecer opção opcional de exemplo.', status: 'in_review', priority: 'high', type: 'feature', assignee_id: 'u1', sprint_id: 's1', estimate: 3, due_date: dayOffset(1), labels: ['l2', 'l5'], subtasks: [], blocked_by: [], position: 100 },
-    { id: 'i4', project_id: 'p1', key: 'GIR-4', title: 'Triagem: validar sincronização automática entre membros', description: 'Confirmar que todos no mesmo projeto veem progresso guardado.', status: 'triage', priority: 'medium', type: 'feature', assignee_id: null, sprint_id: null, estimate: 2, due_date: null, labels: ['l1'], subtasks: [], blocked_by: [], position: 100 },
-    { id: 'i5', project_id: 'p2', key: 'API-1', title: 'Cookies HttpOnly + hashing Scrypt por utilizador', description: 'Autenticação robusta e proteção contra força bruta.', status: 'done', priority: 'urgent', type: 'feature', assignee_id: 'u3', sprint_id: 's2', estimate: 5, due_date: dayOffset(-2), labels: ['l3', 'l4'], subtasks: [], blocked_by: [], position: 100 },
-    { id: 'i6', project_id: 'p2', key: 'API-2', title: 'Endpoints de convites por email e código', description: 'Aceitar, recusar e revogar convites com validação de permissões.', status: 'in_progress', priority: 'high', type: 'feature', assignee_id: 'u3', sprint_id: 's2', estimate: 3, due_date: dayOffset(3), labels: ['l4'], subtasks: [], blocked_by: [], position: 100 },
+    {
+      id: 'i-epic-1',
+      project_id: 'p1',
+      key: 'GIR-1',
+      title: 'Épico: Ecossistema Completo Jira & Metodologias Ágeis',
+      description: 'Iniciativa estratégica com suporte a Scrum, Kanban, Swimlanes, Cronogramas (Roadmaps), JQL e Relatórios de Velocidade.',
+      status: 'in_progress',
+      priority: 'urgent',
+      type: 'epic',
+      epic_id: null,
+      release_id: 'rel-1',
+      assignee_id: 'u1',
+      reporter_id: 'u1',
+      sprint_id: 's1',
+      estimate: 13,
+      time_spent_hours: 18,
+      time_estimate_hours: 32,
+      start_date: dayOffset(-10),
+      due_date: dayOffset(14),
+      component: 'Arquitetura Core',
+      environment: 'Produção',
+      approval_status: 'approved',
+      labels: ['l1', 'l2'],
+      subtasks: [
+        { id: 'st-e1', title: 'Motor de pesquisa JQL', done: true },
+        { id: 'st-e2', title: 'Cronograma Gantt e mapeamento de dependências', done: true },
+        { id: 'st-e3', title: 'Automações sem código e Rovo IA', done: false },
+      ],
+      blocked_by: [],
+      links: [{ id: 'lnk-1', type: 'blocks', targetIssueId: 'i2' }],
+      attachments: [
+        { id: 'att-1', name: 'Especificação Arquitetura Jira v2.pdf', url: 'https://confluence.workspace.local/spaces/GIRO/specs', kind: 'confluence', sizeLabel: '1.4 MB', addedAt: nowOffset(120) },
+        { id: 'att-2', name: 'Sistema de Componentes Material UI', url: 'https://figma.com/file/giro-design-system', kind: 'figma', sizeLabel: 'Figma', addedAt: nowOffset(90) },
+      ],
+      position: 50,
+    },
+    {
+      id: 'i1',
+      project_id: 'p1',
+      key: 'GIR-2',
+      title: 'Sistema de permissões por função e convites de equipa',
+      description: 'Owner, Admin, Editor e Observador com controlo de acessos e auditoria.',
+      status: 'done',
+      priority: 'high',
+      type: 'story',
+      epic_id: 'i-epic-1',
+      release_id: 'rel-1',
+      assignee_id: 'u1',
+      reporter_id: 'u1',
+      sprint_id: 's1',
+      estimate: 5,
+      time_spent_hours: 10,
+      time_estimate_hours: 10,
+      start_date: dayOffset(-6),
+      due_date: dayOffset(-1),
+      component: 'Autenticação & RBAC',
+      environment: 'Produção',
+      approval_status: 'approved',
+      labels: ['l3', 'l4'],
+      subtasks: [
+        { id: 'st1', title: 'RBAC no servidor', done: true },
+        { id: 'st2', title: 'Gestão de membros na UI', done: true },
+      ],
+      blocked_by: [],
+      links: [],
+      attachments: [],
+      position: 100,
+    },
+    {
+      id: 'i2',
+      project_id: 'p1',
+      key: 'GIR-3',
+      title: 'Design System de alto contraste com ícones em gradiente',
+      description: 'Coerência visual total nos temas claro e escuro com fluidez e responsividade mobile.',
+      status: 'in_progress',
+      priority: 'urgent',
+      type: 'improvement',
+      epic_id: 'i-epic-1',
+      release_id: 'rel-1',
+      assignee_id: 'u2',
+      reporter_id: 'u1',
+      sprint_id: 's1',
+      estimate: 5,
+      time_spent_hours: 6,
+      time_estimate_hours: 8,
+      start_date: dayOffset(-3),
+      due_date: dayOffset(3),
+      component: 'Design System UI',
+      environment: 'Staging',
+      approval_status: 'pending',
+      labels: ['l2'],
+      subtasks: [],
+      blocked_by: [],
+      links: [],
+      attachments: [],
+      position: 150,
+    },
+    {
+      id: 'i3',
+      project_id: 'p1',
+      key: 'GIR-4',
+      title: 'Tour interativo sempre disponível e arranque limpo para novas contas',
+      description: 'Explicar funcionalidades passo a passo no registo e disponibilizar o tour a qualquer momento.',
+      status: 'in_review',
+      priority: 'high',
+      type: 'feature',
+      epic_id: 'i-epic-1',
+      release_id: 'rel-1',
+      assignee_id: 'u1',
+      reporter_id: 'u2',
+      sprint_id: 's1',
+      estimate: 3,
+      time_spent_hours: 4,
+      time_estimate_hours: 4,
+      start_date: dayOffset(-2),
+      due_date: dayOffset(2),
+      component: 'Onboarding',
+      environment: 'Staging',
+      approval_status: 'approved',
+      labels: ['l2', 'l5'],
+      subtasks: [],
+      blocked_by: [],
+      links: [],
+      attachments: [],
+      position: 200,
+    },
+    {
+      id: 'i4',
+      project_id: 'p1',
+      key: 'GIR-5',
+      title: 'Triagem: validar sincronização colaborativa e pesquisa JQL',
+      description: 'Confirmar que filtros JQL e alterações de estado são sincronizados entre membros.',
+      status: 'triage',
+      priority: 'medium',
+      type: 'task',
+      epic_id: 'i-epic-1',
+      release_id: 'rel-2',
+      assignee_id: null,
+      reporter_id: 'u4',
+      sprint_id: null,
+      estimate: 2,
+      time_spent_hours: 0,
+      time_estimate_hours: 4,
+      start_date: dayOffset(1),
+      due_date: dayOffset(7),
+      component: 'Pesquisa JQL',
+      environment: 'Dev',
+      approval_status: 'none',
+      labels: ['l1'],
+      subtasks: [],
+      blocked_by: [],
+      links: [],
+      attachments: [],
+      position: 250,
+    },
+    {
+      id: 'i5',
+      project_id: 'p2',
+      key: 'API-1',
+      title: 'Cookies HttpOnly + hashing Scrypt por utilizador e SAML/SSO',
+      description: 'Autenticação robusta, proteção contra força bruta e governação empresarial.',
+      status: 'done',
+      priority: 'urgent',
+      type: 'feature',
+      epic_id: null,
+      release_id: null,
+      assignee_id: 'u3',
+      reporter_id: 'u1',
+      sprint_id: 's2',
+      estimate: 8,
+      time_spent_hours: 12,
+      time_estimate_hours: 12,
+      start_date: dayOffset(-8),
+      due_date: dayOffset(-2),
+      component: 'Segurança',
+      environment: 'Produção',
+      approval_status: 'approved',
+      labels: ['l3', 'l4'],
+      subtasks: [],
+      blocked_by: [],
+      links: [],
+      attachments: [],
+      position: 100,
+    },
+    {
+      id: 'i6',
+      project_id: 'p2',
+      key: 'API-2',
+      title: 'Incidente ITSM: Latência em webhooks de integração Git',
+      description: 'Monitorizar fila de eventos e validar SLA de resposta de 15 minutos.',
+      status: 'in_progress',
+      priority: 'high',
+      type: 'incident',
+      epic_id: null,
+      release_id: null,
+      assignee_id: 'u3',
+      reporter_id: 'u4',
+      sprint_id: 's2',
+      estimate: 3,
+      time_spent_hours: 2.5,
+      time_estimate_hours: 5,
+      start_date: dayOffset(-1),
+      due_date: dayOffset(3),
+      component: 'ITSM & Webhooks',
+      environment: 'Produção',
+      approval_status: 'pending',
+      labels: ['l4', 'l6'],
+      subtasks: [],
+      blocked_by: [],
+      links: [],
+      attachments: [],
+      position: 150,
+    },
   ];
 
   const insertIssue = db.prepare(`
     INSERT INTO issues (
       id, project_id, key, title, description, status, priority, type,
-      assignee_id, sprint_id, estimate, due_date, labels_json, subtasks_json,
-      blocked_by_json, position, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      epic_id, release_id, assignee_id, reporter_id, sprint_id, estimate,
+      time_spent_hours, time_estimate_hours, start_date, due_date,
+      component, environment, approval_status,
+      labels_json, subtasks_json, blocked_by_json, links_json, attachments_json,
+      position, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const iss of issues) {
     insertIssue.run(
       iss.id, iss.project_id, iss.key, iss.title, iss.description, iss.status, iss.priority, iss.type,
-      iss.assignee_id, iss.sprint_id, iss.estimate, iss.due_date, JSON.stringify(iss.labels),
-      JSON.stringify(iss.subtasks), JSON.stringify(iss.blocked_by), iss.position, nowOffset(180), nowOffset(30)
+      iss.epic_id, iss.release_id, iss.assignee_id, iss.reporter_id, iss.sprint_id, iss.estimate,
+      iss.time_spent_hours, iss.time_estimate_hours, iss.start_date, iss.due_date,
+      iss.component, iss.environment, iss.approval_status,
+      JSON.stringify(iss.labels), JSON.stringify(iss.subtasks), JSON.stringify(iss.blocked_by),
+      JSON.stringify(iss.links), JSON.stringify(iss.attachments),
+      iss.position, nowOffset(180), nowOffset(30)
     );
   }
+
+  seedJiraExtrasForDemoIfEmpty();
 
   const seedAudits = [
     {
@@ -339,16 +759,16 @@ export function seedIfEmpty(force = false) {
       actor_role: 'admin',
       entity_type: 'issue',
       entity_id: 'i2',
-      entity_label: 'GIR-2',
+      entity_label: 'GIR-3',
       action: 'updated',
-      summary: 'Moveu GIR-2 para Em Curso',
+      summary: 'Moveu GIR-3 para Em Curso',
       changes: [{ field: 'Estado', from: 'Por Fazer', to: 'Em Curso' }],
       mins: 65,
     },
     {
       project_id: 'p2',
       group_id: 'g-plat',
-      group_path: 'Engenharia › Plataforma & API',
+      group_path: 'Engenharia › Plataforma & ITSM',
       actor_id: 'u3',
       actor_name: 'Mariana Rocha',
       actor_email: 'mariana@giro.app',
@@ -378,6 +798,132 @@ export function seedIfEmpty(force = false) {
   }
 }
 
+function seedJiraExtrasForDemoIfEmpty() {
+  const p1Exists = db.prepare("SELECT id FROM projects WHERE id = 'p1'").get();
+  if (!p1Exists) return;
+
+  // Ensure projects have default integrations if empty
+  const projs = db.prepare('SELECT id, workflow_json, integrations_json FROM projects').all();
+  for (const p of projs) {
+    if (!p.workflow_json || p.workflow_json === '{}') {
+      db.prepare('UPDATE projects SET workflow_json = ? WHERE id = ?').run(JSON.stringify(DEFAULT_WORKFLOW_CONFIG), p.id);
+    }
+    if (!p.integrations_json || p.integrations_json === '[]') {
+      db.prepare('UPDATE projects SET integrations_json = ? WHERE id = ?').run(JSON.stringify(DEFAULT_PROJECT_INTEGRATIONS), p.id);
+    }
+  }
+
+  const relCount = db.prepare('SELECT COUNT(*) as c FROM releases').get().c;
+  if (relCount === 0) {
+    const insertRel = db.prepare(
+      'INSERT INTO releases (id, project_id, name, description, status, release_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    insertRel.run('rel-1', 'p1', 'v2.4.0 · Lançamento Enterprise Jira', 'Inclui JQL, Cronograma Gantt, Swimlanes e Rovo IA.', 'unreleased', dayOffset(12), nowOffset(60 * 24 * 5));
+    insertRel.run('rel-2', 'p1', 'v2.5.0 · Mobile & Automações Avançadas', 'Otimização touch e regras multi-projeto.', 'unreleased', dayOffset(28), nowOffset(60 * 24 * 2));
+    insertRel.run('rel-0', 'p1', 'v2.3.0 · Core Material UI & RBAC', 'Versão estável em produção.', 'released', dayOffset(-7), nowOffset(60 * 24 * 15));
+  }
+
+  const autoCount = db.prepare('SELECT COUNT(*) as c FROM automations').get().c;
+  if (autoCount === 0) {
+    const insertAuto = db.prepare(
+      'INSERT INTO automations (id, project_id, name, trigger_type, condition_type, action_type, action_payload, enabled, runs_count, last_run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    insertAuto.run(
+      'auto-1',
+      'p1',
+      'Auto-atribuir criador em tarefas Urgentes',
+      'issue_created',
+      'priority_is_urgent',
+      'assign_to_creator',
+      'Atribui automaticamente ao autor quando um item urgente é criado',
+      1,
+      4,
+      nowOffset(40),
+      nowOffset(60 * 24 * 6)
+    );
+    insertAuto.run(
+      'auto-2',
+      'p1',
+      'Exigir aprovação quando entra em Revisão',
+      'status_changed',
+      'status_is_in_review',
+      'require_approval',
+      'Marca o estado de aprovação como Pendente ao entrar em Revisão',
+      1,
+      7,
+      nowOffset(25),
+      nowOffset(60 * 24 * 5)
+    );
+    insertAuto.run(
+      'auto-3',
+      'p2',
+      'Adicionar checklist QA em Bugs e Incidentes ITSM',
+      'issue_created',
+      'type_is_bug',
+      'add_qa_subtasks',
+      'Adiciona subtarefas de reprodução, correção e validação SLA',
+      1,
+      3,
+      nowOffset(90),
+      nowOffset(60 * 24 * 4)
+    );
+  }
+
+  const formCount = db.prepare('SELECT COUNT(*) as c FROM intake_forms').get().c;
+  if (formCount === 0) {
+    const insertForm = db.prepare(
+      'INSERT INTO intake_forms (id, project_id, title, description, default_type, default_priority, fields_json, submissions_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    insertForm.run(
+      'form-1',
+      'p1',
+      'Formulário de Pedido de Funcionalidade / Produto',
+      'Recolha estruturada de propostas de produto, impacto no cliente e critérios de aceitação.',
+      'story',
+      'medium',
+      JSON.stringify(['Resumo do Pedido', 'Problema / Contexto de Negócio', 'Critérios de Aceitação', 'Componente Afetado']),
+      5,
+      nowOffset(60 * 24 * 5)
+    );
+    insertForm.run(
+      'form-2',
+      'p2',
+      'Portal ITSM · Reportar Incidente ou Pedido de Serviço',
+      'Submissão rápida para suporte técnico, incidentes de produção e alterações de infraestrutura.',
+      'incident',
+      'urgent',
+      JSON.stringify(['Título do Incidente', 'Impacto & Ambiente', 'Passos para Reproduzir / Logs']),
+      8,
+      nowOffset(60 * 24 * 4)
+    );
+  }
+
+  const kbCount = db.prepare('SELECT COUNT(*) as c FROM kb_articles').get().c;
+  if (kbCount === 0) {
+    const insertKb = db.prepare(
+      'INSERT INTO kb_articles (id, project_id, title, category, content, linked_issues_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    insertKb.run(
+      'kb-1',
+      'p1',
+      'Guia de Pesquisa JQL (Jira Query Language) & Atalhos',
+      'Processos Ágeis',
+      'Usa consultas JQL na barra superior (atalho Q) como: type = bug AND priority IN (urgent, high) ORDER BY priority. Podes combinar project, status, priority, type, assignee e texto livre.',
+      JSON.stringify(['i1', 'i4']),
+      nowOffset(120)
+    );
+    insertKb.run(
+      'kb-2',
+      'p2',
+      'Runbook ITSM: Resposta a Incidentes Críticos e Aprovações de Change',
+      'ITSM & Incidentes',
+      '1. Classificar severidade na Triagem.\n2. Associar ao Épico ou Release correspondente.\n3. Registar tempo gasto e submeter para aprovação antes de fechar.',
+      JSON.stringify(['i5', 'i6']),
+      nowOffset(60)
+    );
+  }
+}
+
 export function createStarterSampleForUser(userId) {
   const now = new Date().toISOString();
   const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
@@ -385,6 +931,8 @@ export function createStarterSampleForUser(userId) {
   const groupId = crypto.randomUUID();
   const projectId = crypto.randomUUID();
   const sprintId = crypto.randomUUID();
+  const releaseId = crypto.randomUUID();
+  const epicId = crypto.randomUUID();
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -393,8 +941,23 @@ export function createStarterSampleForUser(userId) {
     ).run(groupId, userId, 'Espaço de Exemplo', 'Grupo de demonstração opcional', '#007CFF', 'folder', null, 100, now);
 
     db.prepare(
-      'INSERT INTO projects (id, group_id, key, name, description, color, wip_in_progress, wip_in_review, next_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(projectId, groupId, key, 'Projeto Exemplo', 'Projeto modelo para explorar quadro, lista, ciclos e convites.', '#007CFF', 4, 3, 5, now);
+      'INSERT INTO projects (id, group_id, key, name, description, color, template, management_style, wip_in_progress, wip_in_review, workflow_json, integrations_json, next_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      projectId,
+      groupId,
+      key,
+      'Projeto Exemplo Jira',
+      'Projeto modelo com Scrum, Kanban, Cronograma, JQL, Automações e Relatórios.',
+      '#007CFF',
+      'scrum',
+      'team_managed',
+      4,
+      3,
+      JSON.stringify(DEFAULT_WORKFLOW_CONFIG),
+      JSON.stringify(DEFAULT_PROJECT_INTEGRATIONS),
+      6,
+      now
+    );
 
     db.prepare(
       'INSERT INTO project_members (id, project_id, user_id, role, can_invite, joined_at) VALUES (?, ?, ?, ?, ?, ?)'
@@ -402,51 +965,116 @@ export function createStarterSampleForUser(userId) {
 
     db.prepare(
       'INSERT INTO sprints (id, project_id, name, goal, status, start_date, end_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(sprintId, projectId, 'Ciclo 1 · Arranque', 'Explorar o fluxo do Giro do início ao fim.', 'active', dayOffset(0), dayOffset(14), now);
+    ).run(sprintId, projectId, 'Ciclo 1 · Arranque Ágil', 'Explorar o fluxo completo do Giro do início ao fim.', 'active', dayOffset(-2), dayOffset(12), now);
+
+    db.prepare(
+      'INSERT INTO releases (id, project_id, name, description, status, release_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(releaseId, projectId, 'v1.0.0 · Primeiro Lançamento', 'Versão inicial do projeto exemplo.', 'unreleased', dayOffset(14), now);
+
+    db.prepare(
+      'INSERT INTO automations (id, project_id, name, trigger_type, condition_type, action_type, action_payload, enabled, runs_count, last_run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      crypto.randomUUID(),
+      projectId,
+      'Auto-atribuir tarefas urgentes criadas',
+      'issue_created',
+      'priority_is_urgent',
+      'assign_to_creator',
+      'Atribuição imediata ao autor',
+      1,
+      1,
+      now,
+      now
+    );
+
+    db.prepare(
+      'INSERT INTO intake_forms (id, project_id, title, description, default_type, default_priority, fields_json, submissions_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      crypto.randomUUID(),
+      projectId,
+      'Formulário Rápido de Pedidos & Bugs',
+      'Submete novos pedidos estruturados diretamente para a fila de triagem.',
+      'feature',
+      'medium',
+      JSON.stringify(['Resumo', 'Contexto', 'Critérios de Aceitação']),
+      0,
+      now
+    );
 
     const sampleIssues = [
       {
+        id: epicId,
         num: 1,
-        title: 'Explorar o Quadro Kanban e arrastar cartões entre colunas',
-        desc: 'Podes arrastar qualquer tarefa entre Triagem, Por Fazer, Em Curso, Em Revisão e Concluído.',
+        title: 'Épico: Lançamento da Plataforma Ágil',
+        desc: 'Iniciativa principal que agrupa histórias, tarefas e entregas no Cronograma.',
+        status: 'in_progress',
+        priority: 'high',
+        type: 'epic',
+        epic: null,
+        sprint: sprintId,
+        est: 8,
+        start: dayOffset(-2),
+        due: dayOffset(12),
+        subtasks: [{ id: crypto.randomUUID(), title: 'Definir metas e roadmap', done: true }],
+      },
+      {
+        id: crypto.randomUUID(),
+        num: 2,
+        title: 'Explorar o Quadro Kanban, Swimlanes e arrastar cartões',
+        desc: 'Podes agrupar o quadro por Épico, Prioridade ou Responsável e usar os separadores mobile.',
         status: 'todo',
         priority: 'high',
-        type: 'feature',
+        type: 'story',
+        epic: epicId,
         sprint: sprintId,
-        est: 2,
+        est: 3,
+        start: dayOffset(0),
+        due: dayOffset(5),
         subtasks: [{ id: crypto.randomUUID(), title: 'Arrastar um cartão para Em Curso', done: false }],
       },
       {
-        num: 2,
-        title: 'Experimentar a Paleta de Comandos (Ctrl+K) e criar tarefa (C)',
-        desc: 'Usa atalhos para navegar e criar tarefas em segundos.',
+        id: crypto.randomUUID(),
+        num: 3,
+        title: 'Experimentar a pesquisa JQL (Q) e o Assistente Rovo IA',
+        desc: 'Usa JQL para filtrar trabalho e o Rovo IA no inspetor para formatar descrições e detetar riscos.',
         status: 'in_progress',
         priority: 'urgent',
-        type: 'improvement',
+        type: 'feature',
+        epic: epicId,
         sprint: sprintId,
-        est: 3,
+        est: 5,
+        start: dayOffset(-1),
+        due: dayOffset(4),
         subtasks: [],
       },
       {
-        num: 3,
-        title: 'Convidar um colega para colaborar neste projeto',
-        desc: 'Clica em Equipa / Convidar na barra superior para partilhar o projeto e definir permissões.',
+        id: crypto.randomUUID(),
+        num: 4,
+        title: 'Rever Cronograma (Roadmap), Calendário e Relatórios de Burndown',
+        desc: 'Alterna entre as vistas na barra lateral ou com os atalhos G R, G C e G P.',
         status: 'in_review',
         priority: 'medium',
-        type: 'feature',
+        type: 'improvement',
+        epic: epicId,
         sprint: sprintId,
         est: 2,
+        start: dayOffset(1),
+        due: dayOffset(7),
         subtasks: [],
       },
       {
-        num: 4,
+        id: crypto.randomUUID(),
+        num: 5,
         title: 'Pedido de exemplo na Triagem Rápida',
         desc: 'Abre a vista Triagem para aceitar para o ciclo ativo, enviar para o backlog ou recusar.',
         status: 'triage',
         priority: 'low',
-        type: 'chore',
+        type: 'service_request',
+        epic: epicId,
         sprint: null,
         est: 1,
+        start: dayOffset(2),
+        due: dayOffset(9),
         subtasks: [],
       },
     ];
@@ -454,15 +1082,17 @@ export function createStarterSampleForUser(userId) {
     const insertIssue = db.prepare(`
       INSERT INTO issues (
         id, project_id, key, title, description, status, priority, type,
-        assignee_id, sprint_id, estimate, due_date, labels_json, subtasks_json,
-        blocked_by_json, position, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        epic_id, release_id, assignee_id, reporter_id, sprint_id, estimate,
+        time_spent_hours, time_estimate_hours, start_date, due_date,
+        component, environment, approval_status,
+        labels_json, subtasks_json, blocked_by_json, links_json, attachments_json,
+        position, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const s of sampleIssues) {
-      const iid = crypto.randomUUID();
       insertIssue.run(
-        iid,
+        s.id,
         projectId,
         `${key}-${s.num}`,
         s.title,
@@ -470,12 +1100,23 @@ export function createStarterSampleForUser(userId) {
         s.status,
         s.priority,
         s.type,
+        s.epic,
+        releaseId,
+        userId,
         userId,
         s.sprint,
         s.est,
-        dayOffset(5),
+        s.status === 'in_progress' ? 2 : 0,
+        s.est * 2,
+        s.start,
+        s.due,
+        'Core',
+        'Produção',
+        s.status === 'in_review' ? 'pending' : 'none',
         '["l2"]',
         JSON.stringify(s.subtasks),
+        '[]',
+        '[]',
         '[]',
         s.num * 100,
         now,
@@ -483,7 +1124,7 @@ export function createStarterSampleForUser(userId) {
       );
       db.prepare(
         'INSERT INTO activities (id, issue_id, user_id, kind, content, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      ).run(crypto.randomUUID(), iid, userId, 'system', `Criou ${key}-${s.num} (Exemplo inicial)`, now);
+      ).run(crypto.randomUUID(), s.id, userId, 'system', `Criou ${key}-${s.num} (Exemplo inicial)`, now);
     }
 
     db.prepare('UPDATE users SET onboarding_completed = 1 WHERE id = ?').run(userId);
@@ -498,7 +1139,7 @@ export function createStarterSampleForUser(userId) {
       `).run(
         crypto.randomUUID(), projectId, groupId, 'Espaço de Exemplo',
         ownerUser.id, ownerUser.name, ownerUser.email, 'owner',
-        'project', projectId, `${key} · Projeto Exemplo`, 'created',
+        'project', projectId, `${key} · Projeto Exemplo Jira`, 'created',
         `Criou o projeto exemplo ${key} no grupo Espaço de Exemplo`,
         JSON.stringify([{ field: 'Grupo', from: '—', to: 'Espaço de Exemplo' }]),
         now
@@ -515,29 +1156,75 @@ export function createStarterSampleForUser(userId) {
 
 export function mapIssueRow(row) {
   if (!row) return null;
+  const labels = JSON.parse(row.labels_json || '[]');
+  const rawSubtasks = JSON.parse(row.subtasks_json || '[]');
+  const subtasks = rawSubtasks.map((s) => ({
+    id: s.id,
+    title: s.title,
+    done: Boolean(s.done ?? s.completed),
+    completed: Boolean(s.done ?? s.completed),
+  }));
+  const rawBlocked = JSON.parse(row.blocked_by_json || '[]');
+  const blockedBy = Array.isArray(rawBlocked)
+    ? rawBlocked[0] || null
+    : rawBlocked
+    ? String(rawBlocked)
+    : null;
+
   return {
     id: row.id,
     projectId: row.project_id,
     key: row.key,
+    identifier: row.key,
     title: row.title,
     description: row.description,
     status: row.status,
     priority: row.priority,
     type: row.type,
-    assigneeId: row.assignee_id,
-    sprintId: row.sprint_id,
+    epicId: row.epic_id || null,
+    releaseId: row.release_id || null,
+    assigneeId: row.assignee_id || null,
+    reporterId: row.reporter_id || null,
+    sprintId: row.sprint_id || null,
     estimate: row.estimate,
-    dueDate: row.due_date,
-    labels: JSON.parse(row.labels_json || '[]'),
-    subtasks: JSON.parse(row.subtasks_json || '[]'),
-    blockedBy: JSON.parse(row.blocked_by_json || '[]'),
+    timeSpentHours: Number(row.time_spent_hours || 0),
+    timeEstimateHours:
+      row.time_estimate_hours !== null && row.time_estimate_hours !== undefined
+        ? Number(row.time_estimate_hours)
+        : null,
+    startDate: row.start_date || null,
+    dueDate: row.due_date || null,
+    component: row.component || '',
+    environment: row.environment || '',
+    approvalStatus: row.approval_status || 'none',
+    labels,
+    labelIds: labels,
+    subtasks,
+    comments: [],
+    blockedBy,
+    links: JSON.parse(row.links_json || '[]'),
+    attachments: JSON.parse(row.attachments_json || '[]'),
     position: row.position,
+    order: row.position,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
 export function mapProjectRow(p) {
+  let workflowConfig = DEFAULT_WORKFLOW_CONFIG;
+  let integrations = DEFAULT_PROJECT_INTEGRATIONS;
+  try {
+    if (p.workflow_json && p.workflow_json !== '{}') {
+      workflowConfig = { ...DEFAULT_WORKFLOW_CONFIG, ...JSON.parse(p.workflow_json) };
+    }
+  } catch {}
+  try {
+    if (p.integrations_json && p.integrations_json !== '[]') {
+      integrations = JSON.parse(p.integrations_json);
+    }
+  } catch {}
+
   return {
     id: p.id,
     groupId: p.group_id || null,
@@ -545,8 +1232,16 @@ export function mapProjectRow(p) {
     name: p.name,
     description: p.description,
     color: p.color,
+    template: p.template || 'scrum',
+    managementStyle: p.management_style || 'team_managed',
     wipInProgress: p.wip_in_progress,
     wipInReview: p.wip_in_review,
+    wipLimits: {
+      in_progress: p.wip_in_progress,
+      in_review: p.wip_in_review,
+    },
+    workflowConfig,
+    integrations,
     nextNumber: p.next_number,
     createdAt: p.created_at,
     myRole: p.my_role || undefined,
@@ -565,6 +1260,62 @@ export function mapGroupRow(g) {
     parentId: g.parent_id || null,
     position: g.position,
     createdAt: g.created_at,
+  };
+}
+
+export function mapReleaseRow(r) {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    name: r.name,
+    description: r.description,
+    status: r.status,
+    releaseDate: r.release_date || null,
+    createdAt: r.created_at,
+  };
+}
+
+export function mapAutomationRow(a) {
+  return {
+    id: a.id,
+    projectId: a.project_id,
+    name: a.name,
+    trigger: a.trigger_type,
+    condition: a.condition_type,
+    conditionText: a.condition_type,
+    action: a.action_type,
+    actionPayload: a.action_payload || '',
+    enabled: Boolean(a.enabled),
+    runsCount: Number(a.runs_count || 0),
+    runCount: Number(a.runs_count || 0),
+    lastRunAt: a.last_run_at || null,
+    createdAt: a.created_at,
+  };
+}
+
+export function mapFormRow(f) {
+  return {
+    id: f.id,
+    projectId: f.project_id,
+    title: f.title,
+    description: f.description,
+    defaultType: f.default_type,
+    defaultPriority: f.default_priority,
+    fields: JSON.parse(f.fields_json || '[]'),
+    submissionsCount: Number(f.submissions_count || 0),
+    createdAt: f.created_at,
+  };
+}
+
+export function mapKbRow(k) {
+  return {
+    id: k.id,
+    projectId: k.project_id,
+    title: k.title,
+    category: k.category,
+    content: k.content,
+    linkedIssueIds: JSON.parse(k.linked_issues_json || '[]'),
+    updatedAt: k.updated_at,
   };
 }
 
@@ -699,7 +1450,6 @@ export function getBootstrapDataForUser(userId, userEmail) {
     .all(userId)
     .map((row) => {
       const mapped = mapProjectRow(row);
-      // If project's group belongs to another user (shared project), show at root of invitee's sidebar cleanly
       if (mapped.groupId && !userGroupIds.has(mapped.groupId)) {
         mapped.groupId = null;
       }
@@ -720,6 +1470,10 @@ export function getBootstrapDataForUser(userId, userEmail) {
       labels,
       sprints: [],
       issues: [],
+      releases: [],
+      automations: [],
+      forms: [],
+      kbArticles: [],
       activities: [],
       auditLogs: [],
       pendingInvitations,
@@ -774,6 +1528,26 @@ export function getBootstrapDataForUser(userId, userEmail) {
       createdAt: s.created_at,
     }));
 
+  const releases = db
+    .prepare(`SELECT * FROM releases WHERE project_id IN (${placeholders}) ORDER BY created_at DESC`)
+    .all(...projectIds)
+    .map(mapReleaseRow);
+
+  const automations = db
+    .prepare(`SELECT * FROM automations WHERE project_id IN (${placeholders}) ORDER BY created_at DESC`)
+    .all(...projectIds)
+    .map(mapAutomationRow);
+
+  const forms = db
+    .prepare(`SELECT * FROM intake_forms WHERE project_id IN (${placeholders}) ORDER BY created_at DESC`)
+    .all(...projectIds)
+    .map(mapFormRow);
+
+  const kbArticles = db
+    .prepare(`SELECT * FROM kb_articles WHERE project_id IN (${placeholders}) ORDER BY updated_at DESC`)
+    .all(...projectIds)
+    .map(mapKbRow);
+
   const issues = db
     .prepare(`SELECT * FROM issues WHERE project_id IN (${placeholders}) ORDER BY position ASC, created_at DESC`)
     .all(...projectIds)
@@ -825,7 +1599,7 @@ export function getBootstrapDataForUser(userId, userEmail) {
 
   const auditLogs = db
     .prepare(
-      `SELECT * FROM project_audit_logs WHERE project_id IN (${placeholders}) ORDER BY created_at DESC LIMIT 400`
+      `SELECT * FROM project_audit_logs WHERE project_id IN (${placeholders}) ORDER BY created_at DESC LIMIT 500`
     )
     .all(...projectIds)
     .map(mapAuditRow);
@@ -840,6 +1614,10 @@ export function getBootstrapDataForUser(userId, userEmail) {
     labels,
     sprints,
     issues,
+    releases,
+    automations,
+    forms,
+    kbArticles,
     activities,
     auditLogs,
     pendingInvitations,

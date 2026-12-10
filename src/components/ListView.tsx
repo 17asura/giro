@@ -1,529 +1,670 @@
 import { useState } from 'react';
 import {
+  Avatar,
   Box,
+  Button,
   Checkbox,
   Chip,
   Collapse,
-  FormControl,
   IconButton,
+  Menu,
   MenuItem,
   Paper,
-  Select,
-  Slide,
   Stack,
   Tooltip,
   Typography,
-  alpha,
-  useTheme,
 } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
 import {
+  AddRounded,
+  CalendarTodayRounded,
   CheckBoxOutlined,
-  CloseRounded,
+  ChevronRightRounded,
   DeleteOutlineRounded,
-  ExpandLessRounded,
   ExpandMoreRounded,
-  WarningAmberRounded,
 } from '@mui/icons-material';
 import type {
-  DensityMode,
   GroupByMode,
   Issue,
-  IssuePriority,
-  IssueStatus,
   Label,
+  Project,
   Sprint,
   User,
 } from '../types';
-import {
-  ESTIMATE_OPTIONS,
-  PRIORITY_META,
-  PRIORITY_ORDER,
-  STATUS_META,
-  STATUS_ORDER,
-} from '../types';
-import {
-  PriorityIcon,
-  StatusIcon,
-  TypeIcon,
-  UserAvatar,
-  formatShortDate,
-  isOverdue,
-} from './Icons';
+import { ISSUE_PRIORITIES, ISSUE_STATUSES, ISSUE_TYPES } from '../types';
+import { PriorityIcon, StatusIcon, TypeIcon } from './Icons';
 
 interface ListViewProps {
   issues: Issue[];
-  allIssues: Issue[];
+  projects: Project[];
   users: User[];
   labels: Label[];
   sprints: Sprint[];
-  density: DensityMode;
   groupBy: GroupByMode;
   activeIssueId: string | null;
   focusedIssueId: string | null;
   selectedIds: string[];
-  onToggleSelect: (id: string) => void;
+  density: 'compact' | 'comfortable';
+  onSelectIssue: (id: string) => void;
+  onFocusIssue: (id: string) => void;
+  onToggleSelectId: (id: string) => void;
   onClearSelection: () => void;
-  onSelectIssue: (issue: Issue) => void;
   onUpdateIssue: (id: string, patch: Partial<Issue>) => void;
-  onBulkUpdate: (patch: Partial<Issue>) => void;
-  onBulkDelete: () => void;
+  onBulkUpdate: (ids: string[], patch: Partial<Issue>) => void;
+  onBulkDelete: (ids: string[]) => void;
+  onOpenCreate: () => void;
+}
+
+interface IssueGroup {
+  key: string;
+  label: string;
+  icon?: React.ReactNode;
+  items: Issue[];
 }
 
 export function ListView({
   issues,
-  allIssues,
+  projects,
   users,
   labels,
   sprints,
-  density,
   groupBy,
   activeIssueId,
   focusedIssueId,
   selectedIds,
-  onToggleSelect,
-  onClearSelection,
+  density,
   onSelectIssue,
+  onFocusIssue,
+  onToggleSelectId,
+  onClearSelection,
   onUpdateIssue,
   onBulkUpdate,
   onBulkDelete,
+  onOpenCreate,
 }: ListViewProps) {
   const theme = useTheme();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [statusAnchor, setStatusAnchor] = useState<{ el: HTMLElement; issueId: string } | null>(null);
+  const [priorityAnchor, setPriorityAnchor] = useState<{ el: HTMLElement; issueId: string } | null>(null);
+  const [bulkStatusAnchor, setBulkStatusAnchor] = useState<null | HTMLElement>(null);
+  const [bulkPriorityAnchor, setBulkPriorityAnchor] = useState<null | HTMLElement>(null);
 
-  const userMap = new Map(users.map((u) => [u.id, u]));
-  const labelMap = new Map(labels.map((l) => [l.id, l]));
-  const sprintMap = new Map(sprints.map((s) => [s.id, s]));
-  const issueMap = new Map(allIssues.map((i) => [i.id, i]));
-  const selectedSet = new Set(selectedIds);
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
-  function buildGroups(): { key: string; title: string; items: Issue[]; icon?: React.ReactNode }[] {
+  const buildGroups = (): IssueGroup[] => {
     if (groupBy === 'status') {
-      return STATUS_ORDER.map((st) => ({
-        key: st,
-        title: STATUS_META[st].label,
-        icon: <StatusIcon status={st} size={17} />,
-        items: issues.filter((i) => i.status === st),
+      return ISSUE_STATUSES.map((s) => ({
+        key: s.value,
+        label: s.label,
+        icon: <StatusIcon status={s.value} size={14} />,
+        items: issues.filter((i) => i.status === s.value),
+      })).filter((g) => g.items.length > 0);
+    }
+
+    if (groupBy === 'epic') {
+      const epics = issues.filter((i) => i.type === 'epic');
+      const epicGroups: IssueGroup[] = epics.map((ep) => ({
+        key: ep.id,
+        label: `${ep.identifier} · ${ep.title}`,
+        icon: <TypeIcon type="epic" size={14} />,
+        items: issues.filter((i) => i.epicId === ep.id || i.id === ep.id),
+      }));
+      const unlinked = issues.filter((i) => !i.epicId && i.type !== 'epic');
+      if (unlinked.length > 0) {
+        epicGroups.push({
+          key: 'no-epic',
+          label: 'Sem Épico Associado',
+          items: unlinked,
+        });
+      }
+      return epicGroups.filter((g) => g.items.length > 0);
+    }
+
+    if (groupBy === 'type') {
+      return ISSUE_TYPES.map((t) => ({
+        key: t.value,
+        label: t.label,
+        icon: <TypeIcon type={t.value} size={14} />,
+        items: issues.filter((i) => i.type === t.value),
       })).filter((g) => g.items.length > 0);
     }
 
     if (groupBy === 'priority') {
-      return PRIORITY_ORDER.map((pr) => ({
-        key: pr,
-        title: PRIORITY_META[pr].label,
-        icon: <PriorityIcon priority={pr} size={16} />,
-        items: issues.filter((i) => i.priority === pr),
+      return ISSUE_PRIORITIES.map((p) => ({
+        key: p.value,
+        label: p.label,
+        icon: <PriorityIcon priority={p.value} size={14} />,
+        items: issues.filter((i) => i.priority === p.value),
       })).filter((g) => g.items.length > 0);
     }
 
+    if (groupBy === 'sprint') {
+      const sprintGroups: IssueGroup[] = sprints.map((sp) => ({
+        key: sp.id,
+        label: sp.name,
+        items: issues.filter((i) => i.sprintId === sp.id),
+      }));
+      const backlogItems = issues.filter((i) => !i.sprintId);
+      if (backlogItems.length > 0) {
+        sprintGroups.push({
+          key: 'no-sprint',
+          label: 'Sem Sprint (Backlog)',
+          items: backlogItems,
+        });
+      }
+      return sprintGroups.filter((g) => g.items.length > 0);
+    }
+
     if (groupBy === 'assignee') {
-      const groups = users.map((u) => ({
+      const userGroups: IssueGroup[] = users.map((u) => ({
         key: u.id,
-        title: u.name,
-        icon: <UserAvatar user={u} size={20} />,
+        label: u.name,
+        icon: (
+          <Avatar sx={{ width: 16, height: 16, fontSize: '0.55rem', bgcolor: u.color }}>
+            {u.initials}
+          </Avatar>
+        ),
         items: issues.filter((i) => i.assigneeId === u.id),
       }));
-      groups.push({
-        key: 'unassigned',
-        title: 'Sem responsável',
-        icon: <UserAvatar user={null} size={20} />,
-        items: issues.filter((i) => !i.assigneeId),
-      });
-      return groups.filter((g) => g.items.length > 0);
+      const unassigned = issues.filter((i) => !i.assigneeId);
+      if (unassigned.length > 0) {
+        userGroups.push({
+          key: 'unassigned',
+          label: 'Sem responsável',
+          items: unassigned,
+        });
+      }
+      return userGroups.filter((g) => g.items.length > 0);
     }
 
-    const sprintGroups = sprints.map((s) => ({
-      key: s.id,
-      title: `${s.name}${s.status === 'active' ? ' · Ativo' : ''}`,
-      items: issues.filter((i) => i.sprintId === s.id),
-    }));
-    sprintGroups.push({
-      key: 'backlog',
-      title: 'Backlog (Sem ciclo)',
-      items: issues.filter((i) => !i.sprintId),
-    });
-    return sprintGroups.filter((g) => g.items.length > 0);
-  }
+    return [
+      {
+        key: 'all',
+        label: 'Todos os Itens',
+        items: issues,
+      },
+    ];
+  };
 
   const groups = buildGroups();
-
-  function cycleStatus(issue: Issue, e: React.MouseEvent) {
-    e.stopPropagation();
-    const order: IssueStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
-    const idx = order.indexOf(issue.status);
-    onUpdateIssue(issue.id, { status: order[(idx + 1) % order.length] });
-  }
-
-  function cyclePriority(issue: Issue, e: React.MouseEvent) {
-    e.stopPropagation();
-    const idx = PRIORITY_ORDER.indexOf(issue.priority);
-    onUpdateIssue(issue.id, { priority: PRIORITY_ORDER[(idx + 1) % PRIORITY_ORDER.length] });
-  }
-
-  function cycleEstimate(issue: Issue, e: React.MouseEvent) {
-    e.stopPropagation();
-    if (issue.estimate === null) {
-      onUpdateIssue(issue.id, { estimate: ESTIMATE_OPTIONS[0] });
-    } else {
-      const idx = ESTIMATE_OPTIONS.indexOf(issue.estimate);
-      const next = idx === -1 || idx === ESTIMATE_OPTIONS.length - 1 ? null : ESTIMATE_OPTIONS[idx + 1];
-      onUpdateIssue(issue.id, { estimate: next });
-    }
-  }
+  const rowPy = density === 'compact' ? 0.65 : 1.05;
 
   return (
-    <Box sx={{ position: 'relative', flex: 1, overflowY: 'auto', bgcolor: 'background.default', pb: 12 }}>
-      {groups.length === 0 ? (
-        <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', p: 4 }}>
-          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
-            Nenhuma tarefa corresponde aos filtros atuais.
+    <Box sx={{ p: { xs: 1.5, md: 3 }, pb: 10 }}>
+      {issues.length === 0 ? (
+        <Paper
+          sx={{
+            p: 6,
+            textAlign: 'center',
+            borderRadius: 3,
+            bgcolor: alpha(theme.palette.text.primary, 0.015),
+          }}
+        >
+          <Typography variant="h6" sx={{ mb: 0.75, fontWeight: 700 }}>
+            Nenhum item encontrado
           </Typography>
-          <Typography variant="caption" color="text.disabled" sx={{ mt: 0.5 }}>
-            Pressiona C para criar uma nova tarefa.
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2.5 }}>
+            Ajuste os filtros ativos, consulta JQL ou crie um novo item.
           </Typography>
-        </Box>
+          <Button variant="contained" startIcon={<AddRounded />} onClick={onOpenCreate}>
+            Criar Novo Item (C)
+          </Button>
+        </Paper>
       ) : (
-        groups.map((group) => {
-          const collapsed = !!collapsedGroups[group.key];
-          return (
-            <Box key={group.key} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-              <Box
-                onClick={() =>
-                  setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
-                }
+        <Stack spacing={2}>
+          {groups.map((grp) => {
+            const isCollapsed = Boolean(collapsedGroups[grp.key]);
+            const groupPoints = grp.items.reduce((acc, i) => acc + (i.estimate || 0), 0);
+
+            return (
+              <Paper
+                key={grp.key}
                 sx={{
-                  px: 2,
-                  py: 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                  position: 'sticky',
-                  top: 0,
-                  zIndex: 5,
-                  bgcolor: alpha(theme.palette.background.paper, 0.92),
-                  backdropFilter: 'blur(8px)',
-                  borderBottom: 1,
-                  borderColor: 'divider',
-                  '&:hover': { bgcolor: 'action.hover' },
+                  borderRadius: 2.5,
+                  overflow: 'hidden',
+                  bgcolor: 'background.paper',
                 }}
               >
-                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                  {collapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
-                  {group.icon}
-                  <Typography variant="caption" sx={{ fontWeight: 700, fontSize: 12.5 }}>
-                    {group.title}
-                  </Typography>
-                  <Chip size="small" label={group.items.length} className="font-mono" sx={{ height: 20, fontSize: 11 }} />
-                </Stack>
-                <Typography variant="caption" className="font-mono" color="text.secondary">
-                  {group.items.reduce((acc, i) => acc + (i.estimate || 0), 0)} pts
-                </Typography>
-              </Box>
-
-              <Collapse in={!collapsed}>
-                {group.items.map((issue, idx) => {
-                  const assignee = issue.assigneeId ? userMap.get(issue.assigneeId) : null;
-                  const sprint = issue.sprintId ? sprintMap.get(issue.sprintId) : null;
-                  const isChecked = selectedSet.has(issue.id);
-                  const isActive = activeIssueId === issue.id || focusedIssueId === issue.id;
-                  const doneSubtasks = issue.subtasks.filter((s) => s.done).length;
-                  const overdue = isOverdue(issue.dueDate, issue.status);
-                  const openBlockers = issue.blockedBy
-                    .map((id) => issueMap.get(id))
-                    .filter((b) => b && b.status !== 'done' && b.status !== 'canceled');
-
-                  return (
-                    <Box
-                      key={issue.id}
-                      className="giro-card-enter"
-                      style={{ animationDelay: `${Math.min(idx * 20, 180)}ms` }}
-                      onClick={() => onSelectIssue(issue)}
+                {/* Group Header */}
+                <Stack
+                  direction="row"
+                  onClick={() => toggleGroup(grp.key)}
+                  sx={{ alignItems: "center", justifyContent: "space-between",
+                    px: 2,
+                    py: 1,
+                    cursor: 'pointer',
+                    bgcolor: alpha(theme.palette.text.primary, 0.025),
+                    borderBottom: isCollapsed ? 'none' : `1px solid ${theme.palette.divider}`,
+                    userSelect: 'none',
+                  }}
+                >
+                  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                    {isCollapsed ? (
+                      <ChevronRightRounded sx={{ fontSize: 18, color: 'text.secondary' }} />
+                    ) : (
+                      <ExpandMoreRounded sx={{ fontSize: 18, color: 'text.secondary' }} />
+                    )}
+                    {grp.icon}
+                    <Typography variant="subtitle2" sx={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                      {grp.label}
+                    </Typography>
+                    <Chip
+                      label={grp.items.length}
+                      size="small"
                       sx={{
-                        px: { xs: 1.25, sm: 2 },
-                        py: density === 'compact' ? 0.55 : 1.05,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: { xs: 0.75, sm: 1.25 },
-                        cursor: 'pointer',
-                        borderBottom: 1,
-                        borderColor: 'divider',
-                        bgcolor: isChecked
-                          ? alpha(theme.palette.primary.main, 0.14)
-                          : isActive
-                          ? alpha(theme.palette.primary.main, 0.08)
-                          : 'background.paper',
-                        transition: 'background-color 140ms ease',
-                        '&:hover': {
-                          bgcolor: isChecked
-                            ? alpha(theme.palette.primary.main, 0.18)
-                            : 'action.hover',
-                        },
+                        height: 18,
+                        fontSize: '0.67rem',
+                        fontFamily: '"JetBrains Mono", monospace',
+                        fontWeight: 600,
+                      }}
+                    />
+                  </Stack>
+
+                  {groupPoints > 0 && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        fontFamily: '"JetBrains Mono", monospace',
+                        fontSize: '0.69rem',
+                        color: 'text.secondary',
                       }}
                     >
-                      <Checkbox
-                        size="small"
-                        checked={isChecked}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleSelect(issue.id);
-                        }}
-                        sx={{ p: 0.25 }}
-                      />
+                      {groupPoints} story pts
+                    </Typography>
+                  )}
+                </Stack>
 
-                      <Tooltip title={`Prioridade: ${PRIORITY_META[issue.priority].label}`}>
-                        <IconButton size="small" onClick={(e) => cyclePriority(issue, e)} sx={{ p: 0.4 }}>
-                          <PriorityIcon priority={issue.priority} size={15} />
-                        </IconButton>
-                      </Tooltip>
+                {/* Group Rows */}
+                <Collapse in={!isCollapsed} timeout="auto" unmountOnExit>
+                  <Stack divider={<Box sx={{ borderBottom: `1px solid ${theme.palette.divider}` }} />}>
+                    {grp.items.map((issue) => {
+                      const project = projects.find((p) => p.id === issue.projectId);
+                      const assignee = users.find((u) => u.id === issue.assigneeId);
+                      const issueLabels = labels.filter((l) => issue.labelIds.includes(l.id));
+                      const isSelected = selectedIds.includes(issue.id);
+                      const isActive = activeIssueId === issue.id;
+                      const isFocused = focusedIssueId === issue.id;
+                      const doneSub = issue.subtasks.filter((s) => s.completed).length;
 
-                      <Typography
-                        variant="caption"
-                        className="font-mono"
-                        color="text.secondary"
-                        sx={{ width: { xs: 48, sm: 58 }, flexShrink: 0, fontWeight: 600 }}
-                      >
-                        {issue.key}
-                      </Typography>
-
-                      <Tooltip title={`Estado: ${STATUS_META[issue.status].label} (clique para avançar)`}>
-                        <IconButton size="small" onClick={(e) => cycleStatus(issue, e)} sx={{ p: 0.4 }}>
-                          <StatusIcon status={issue.status} size={17} />
-                        </IconButton>
-                      </Tooltip>
-
-                      <Box sx={{ display: { xs: 'none', sm: 'flex' } }}>
-                        <TypeIcon type={issue.type} size={15} />
-                      </Box>
-
-                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flex: 1, minWidth: 0 }}>
-                        <Typography
-                          variant="body2"
-                          noWrap
+                      return (
+                        <Box
+                          key={issue.id}
+                          onClick={() => {
+                            onFocusIssue(issue.id);
+                            onSelectIssue(issue.id);
+                          }}
                           sx={{
-                            fontWeight: 600,
-                            fontSize: density === 'compact' ? 12.5 : 13.5,
-                            textDecoration:
-                              issue.status === 'done' || issue.status === 'canceled'
-                                ? 'line-through'
-                                : 'none',
-                            color:
-                              issue.status === 'done' || issue.status === 'canceled'
-                                ? 'text.disabled'
-                                : 'text.primary',
+                            px: { xs: 1, md: 2 },
+                            py: rowPy,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 1.25,
+                            cursor: 'pointer',
+                            bgcolor:
+                              isActive || isFocused
+                                ? alpha(theme.palette.primary.main, 0.09)
+                                : isSelected
+                                ? alpha(theme.palette.primary.main, 0.05)
+                                : 'transparent',
+                            borderLeft:
+                              isActive || isFocused
+                                ? `3px solid ${theme.palette.primary.main}`
+                                : '3px solid transparent',
+                            transition: 'background-color 120ms ease',
+                            '&:hover': {
+                              bgcolor: alpha(theme.palette.primary.main, 0.05),
+                            },
                           }}
                         >
-                          {issue.title}
-                        </Typography>
-                        {openBlockers.length > 0 && (
-                          <Chip
+                          <Checkbox
                             size="small"
-                            icon={<WarningAmberRounded sx={{ fontSize: 12 }} />}
-                            label="Bloqueada"
-                            color="error"
-                            sx={{ height: 19, fontSize: 10 }}
+                            checked={isSelected}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleSelectId(issue.id);
+                            }}
+                            sx={{ p: 0.4 }}
                           />
-                        )}
-                      </Stack>
 
-                      <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', lg: 'flex' } }}>
-                        {issue.labels.slice(0, 2).map((lid) => {
-                          const lbl = labelMap.get(lid);
-                          if (!lbl) return null;
-                          return (
-                            <Chip
-                              key={lid}
+                          {/* Quick Priority Button */}
+                          <Tooltip title="Alterar prioridade">
+                            <IconButton
                               size="small"
-                              label={lbl.name}
-                              sx={{
-                                height: 20,
-                                fontSize: 10.5,
-                                bgcolor: alpha(lbl.color, 0.16),
-                                color: lbl.color,
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPriorityAnchor({ el: e.currentTarget, issueId: issue.id });
                               }}
-                            />
-                          );
-                        })}
-                      </Stack>
+                              sx={{ p: 0.4 }}
+                            >
+                              <PriorityIcon priority={issue.priority} size={14} />
+                            </IconButton>
+                          </Tooltip>
 
-                      {issue.subtasks.length > 0 && (
-                        <Stack
-                          direction="row"
-                          spacing={0.4}
-                          sx={{ alignItems: 'center', color: 'text.secondary', display: { xs: 'none', md: 'flex' } }}
-                        >
-                          <CheckBoxOutlined sx={{ fontSize: 13 }} />
-                          <Typography variant="caption" className="font-mono">
-                            {doneSubtasks}/{issue.subtasks.length}
+                          {/* Identifier */}
+                          <Typography
+                            sx={{
+                              fontFamily: '"JetBrains Mono", monospace',
+                              fontSize: '0.73rem',
+                              fontWeight: 600,
+                              color: 'text.secondary',
+                              minWidth: 66,
+                              display: { xs: 'none', sm: 'block' },
+                            }}
+                          >
+                            {issue.identifier}
                           </Typography>
-                        </Stack>
-                      )}
 
-                      {sprint && (
-                        <Chip
-                          size="small"
-                          label={sprint.name}
-                          variant="outlined"
-                          sx={{
-                            display: { xs: 'none', xl: 'flex' },
-                            maxWidth: 135,
-                            height: 21,
-                            fontSize: 10.5,
-                          }}
-                        />
-                      )}
+                          {/* Quick Status Button */}
+                          <Tooltip title="Alterar estado">
+                            <IconButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setStatusAnchor({ el: e.currentTarget, issueId: issue.id });
+                              }}
+                              sx={{ p: 0.4 }}
+                            >
+                              <StatusIcon status={issue.status} size={15} />
+                            </IconButton>
+                          </Tooltip>
 
-                      {issue.dueDate && (
-                        <Typography
-                          variant="caption"
-                          className="font-mono"
-                          sx={{
-                            display: { xs: 'none', sm: 'block' },
-                            color: overdue ? 'error.main' : 'text.secondary',
-                            fontWeight: overdue ? 700 : 500,
-                          }}
-                        >
-                          {formatShortDate(issue.dueDate)}
-                        </Typography>
-                      )}
+                          <TypeIcon type={issue.type} size={13} />
 
-                      <Chip
-                        size="small"
-                        label={issue.estimate ? `${issue.estimate}p` : '—'}
-                        onClick={(e) => cycleEstimate(issue, e)}
-                        className="font-mono"
-                        sx={{ display: { xs: 'none', sm: 'inline-flex' }, width: 42, height: 22, fontSize: 11, cursor: 'pointer' }}
-                      />
+                          {/* Title */}
+                          <Typography
+                            variant="body2"
+                            noWrap
+                            sx={{
+                              flex: 1,
+                              fontWeight: 500,
+                              fontSize: density === 'compact' ? '0.81rem' : '0.86rem',
+                              color:
+                                issue.status === 'canceled' ? 'text.secondary' : 'text.primary',
+                              textDecoration:
+                                issue.status === 'canceled' ? 'line-through' : 'none',
+                            }}
+                          >
+                            {issue.title}
+                          </Typography>
 
-                      <Box onClick={(e) => e.stopPropagation()}>
-                        <UserAvatar user={assignee} size={24} />
-                      </Box>
-                    </Box>
-                  );
-                })}
-              </Collapse>
-            </Box>
-          );
-        })
+                          {/* Right Metadata Pills */}
+                          <Stack
+                            direction="row"
+                            spacing={1}
+                            sx={{ alignItems: "center", flexShrink: 0 }}
+                          >
+                            {issueLabels.slice(0, 2).map((l) => (
+                              <Chip
+                                key={l.id}
+                                label={l.name}
+                                size="small"
+                                sx={{
+                                  display: { xs: 'none', lg: 'inline-flex' },
+                                  height: 19,
+                                  fontSize: '0.66rem',
+                                  fontWeight: 600,
+                                  bgcolor: alpha(l.color, 0.12),
+                                  color: l.color,
+                                  border: `1px solid ${alpha(l.color, 0.28)}`,
+                                }}
+                              />
+                            ))}
+
+                            {project && (
+                              <Chip
+                                label={project.key}
+                                size="small"
+                                sx={{
+                                  display: { xs: 'none', md: 'inline-flex' },
+                                  height: 19,
+                                  fontSize: '0.65rem',
+                                  fontFamily: '"JetBrains Mono", monospace',
+                                  fontWeight: 700,
+                                  bgcolor: alpha(project.color, 0.14),
+                                  color: project.color,
+                                }}
+                              />
+                            )}
+
+                            {issue.subtasks.length > 0 && (
+                              <Stack
+                                direction="row"
+                                spacing={0.3}
+                                sx={{ alignItems: "center",
+                                  display: { xs: 'none', sm: 'flex' },
+                                  color:
+                                    doneSub === issue.subtasks.length
+                                      ? 'success.main'
+                                      : 'text.secondary',
+                                }}
+                              >
+                                <CheckBoxOutlined sx={{ fontSize: 13 }} />
+                                <Typography
+                                  sx={{
+                                    fontFamily: '"JetBrains Mono", monospace',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {doneSub}/{issue.subtasks.length}
+                                </Typography>
+                              </Stack>
+                            )}
+
+                            {issue.estimate !== null && (
+                              <Chip
+                                label={`${issue.estimate}p`}
+                                size="small"
+                                sx={{
+                                  height: 19,
+                                  fontFamily: '"JetBrains Mono", monospace',
+                                  fontSize: '0.66rem',
+                                  fontWeight: 700,
+                                  bgcolor: alpha(theme.palette.primary.main, 0.12),
+                                  color: 'primary.main',
+                                }}
+                              />
+                            )}
+
+                            {issue.dueDate && (
+                              <Stack
+                                direction="row"
+                                spacing={0.4}
+                                sx={{ alignItems: "center",
+                                  color: 'text.secondary',
+                                  display: { xs: 'none', md: 'flex' },
+                                }}
+                              >
+                                <CalendarTodayRounded sx={{ fontSize: 12 }} />
+                                <Typography sx={{ fontSize: '0.69rem' }}>
+                                  {new Date(issue.dueDate).toLocaleDateString('pt-PT', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                  })}
+                                </Typography>
+                              </Stack>
+                            )}
+
+                            {assignee ? (
+                              <Tooltip title={assignee.name}>
+                                <Avatar
+                                  sx={{
+                                    width: 22,
+                                    height: 22,
+                                    fontSize: '0.62rem',
+                                    fontWeight: 700,
+                                    bgcolor: assignee.color,
+                                    color: '#FFFFFF',
+                                  }}
+                                >
+                                  {assignee.initials}
+                                </Avatar>
+                              </Tooltip>
+                            ) : (
+                              <Box
+                                sx={{
+                                  width: 22,
+                                  height: 22,
+                                  borderRadius: '50%',
+                                  border: `1px dashed ${theme.palette.divider}`,
+                                }}
+                              />
+                            )}
+                          </Stack>
+                        </Box>
+                      );
+                    })}
+                  </Stack>
+                </Collapse>
+              </Paper>
+            );
+          })}
+        </Stack>
       )}
 
-      <Slide direction="up" in={selectedIds.length > 0} mountOnEnter unmountOnExit>
+      {/* Inline Status Menu */}
+      <Menu
+        anchorEl={statusAnchor?.el}
+        open={Boolean(statusAnchor)}
+        onClose={() => setStatusAnchor(null)}
+      >
+        {ISSUE_STATUSES.map((s) => (
+          <MenuItem
+            key={s.value}
+            onClick={() => {
+              if (statusAnchor) {
+                onUpdateIssue(statusAnchor.issueId, { status: s.value });
+              }
+              setStatusAnchor(null);
+            }}
+            sx={{ fontSize: '0.8rem', gap: 1 }}
+          >
+            <StatusIcon status={s.value} size={14} />
+            {s.label}
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Inline Priority Menu */}
+      <Menu
+        anchorEl={priorityAnchor?.el}
+        open={Boolean(priorityAnchor)}
+        onClose={() => setPriorityAnchor(null)}
+      >
+        {ISSUE_PRIORITIES.map((p) => (
+          <MenuItem
+            key={p.value}
+            onClick={() => {
+              if (priorityAnchor) {
+                onUpdateIssue(priorityAnchor.issueId, { priority: p.value });
+              }
+              setPriorityAnchor(null);
+            }}
+            sx={{ fontSize: '0.8rem', gap: 1 }}
+          >
+            <PriorityIcon priority={p.value} size={14} />
+            {p.label}
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Floating Bulk Actions Toolbar */}
+      {selectedIds.length > 0 && (
         <Paper
-          elevation={10}
+          elevation={8}
           sx={{
             position: 'fixed',
-            bottom: { xs: 70, sm: 22 },
+            bottom: 24,
             left: '50%',
-            transform: 'translateX(-50%) !important',
-            zIndex: 30,
-            maxWidth: 'calc(100vw - 20px)',
-            px: { xs: 1.25, sm: 2 },
-            py: 1,
+            transform: 'translateX(-50%)',
+            zIndex: 50,
+            px: 2.5,
+            py: 1.1,
             borderRadius: 3,
-            border: 1,
-            borderColor: 'primary.main',
             display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'center',
             alignItems: 'center',
-            gap: 1,
+            gap: 1.5,
+            bgcolor: 'background.paper',
+            border: `1px solid ${theme.palette.primary.main}`,
+            boxShadow: `0 16px 40px ${alpha('#000000', 0.55)}`,
           }}
         >
           <Chip
-            size="small"
+            label={`${selectedIds.length} selecionado(s)`}
             color="primary"
-            label={`${selectedIds.length} selecionada${selectedIds.length > 1 ? 's' : ''}`}
-            className="font-mono"
+            size="small"
+            sx={{ fontWeight: 700 }}
           />
-
-          <FormControl size="small">
-            <Select
-              displayEmpty
-              value=""
-              onChange={(e) => {
-                if (e.target.value) onBulkUpdate({ status: e.target.value as IssueStatus });
-              }}
-              sx={{ height: 30, fontSize: 12 }}
-            >
-              <MenuItem value="">Estado...</MenuItem>
-              {STATUS_ORDER.map((st) => (
-                <MenuItem key={st} value={st}>
-                  {STATUS_META[st].label}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-          <FormControl size="small">
-            <Select
-              displayEmpty
-              value=""
-              onChange={(e) => {
-                if (e.target.value) onBulkUpdate({ priority: e.target.value as IssuePriority });
-              }}
-              sx={{ height: 30, fontSize: 12 }}
-            >
-              <MenuItem value="">Prioridade...</MenuItem>
-              {PRIORITY_ORDER.map((pr) => (
-                <MenuItem key={pr} value={pr}>
-                  {PRIORITY_META[pr].label}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-          <FormControl size="small">
-            <Select<string>
-              displayEmpty
-              value=""
-              onChange={(e) => {
-                if (e.target.value === '__none__') onBulkUpdate({ sprintId: null });
-                else if (e.target.value) onBulkUpdate({ sprintId: e.target.value });
-              }}
-              sx={{ height: 30, fontSize: 12, maxWidth: 150 }}
-            >
-              <MenuItem value="">Ciclo...</MenuItem>
-              <MenuItem value="__none__">Backlog</MenuItem>
-              {sprints.map((s) => (
-                <MenuItem key={s.id} value={s.id}>
-                  {s.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-          <FormControl size="small">
-            <Select<string>
-              displayEmpty
-              value=""
-              onChange={(e) => {
-                if (e.target.value === '__none__') onBulkUpdate({ assigneeId: null });
-                else if (e.target.value) onBulkUpdate({ assigneeId: e.target.value });
-              }}
-              sx={{ height: 30, fontSize: 12 }}
-            >
-              <MenuItem value="">Atribuir...</MenuItem>
-              <MenuItem value="__none__">Sem responsável</MenuItem>
-              {users.map((u) => (
-                <MenuItem key={u.id} value={u.id}>
-                  {u.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-          <Tooltip title="Eliminar selecionadas">
-            <IconButton size="small" color="error" onClick={onBulkDelete}>
-              <DeleteOutlineRounded fontSize="small" />
-            </IconButton>
-          </Tooltip>
-
-          <Tooltip title="Limpar seleção">
-            <IconButton size="small" onClick={onClearSelection}>
-              <CloseRounded fontSize="small" />
-            </IconButton>
-          </Tooltip>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={(e) => setBulkStatusAnchor(e.currentTarget)}
+          >
+            Mudar Estado
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={(e) => setBulkPriorityAnchor(e.currentTarget)}
+          >
+            Mudar Prioridade
+          </Button>
+          <IconButton
+            size="small"
+            color="error"
+            onClick={() => onBulkDelete(selectedIds)}
+          >
+            <DeleteOutlineRounded fontSize="small" />
+          </IconButton>
+          <Button size="small" onClick={onClearSelection} sx={{ color: 'text.secondary' }}>
+            Cancelar
+          </Button>
         </Paper>
-      </Slide>
+      )}
+
+      {/* Bulk Status Menu */}
+      <Menu
+        anchorEl={bulkStatusAnchor}
+        open={Boolean(bulkStatusAnchor)}
+        onClose={() => setBulkStatusAnchor(null)}
+      >
+        {ISSUE_STATUSES.map((s) => (
+          <MenuItem
+            key={s.value}
+            onClick={() => {
+              onBulkUpdate(selectedIds, { status: s.value });
+              setBulkStatusAnchor(null);
+            }}
+            sx={{ fontSize: '0.8rem', gap: 1 }}
+          >
+            <StatusIcon status={s.value} size={14} />
+            {s.label}
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Bulk Priority Menu */}
+      <Menu
+        anchorEl={bulkPriorityAnchor}
+        open={Boolean(bulkPriorityAnchor)}
+        onClose={() => setBulkPriorityAnchor(null)}
+      >
+        {ISSUE_PRIORITIES.map((p) => (
+          <MenuItem
+            key={p.value}
+            onClick={() => {
+              onBulkUpdate(selectedIds, { priority: p.value });
+              setBulkPriorityAnchor(null);
+            }}
+            sx={{ fontSize: '0.8rem', gap: 1 }}
+          >
+            <PriorityIcon priority={p.value} size={14} />
+            {p.label}
+          </MenuItem>
+        ))}
+      </Menu>
     </Box>
   );
 }

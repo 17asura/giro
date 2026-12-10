@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { GoogleGenAI } from '@google/genai';
 import {
   db,
   initSchema,
@@ -16,6 +17,12 @@ import {
   mapIssueRow,
   mapProjectRow,
   mapGroupRow,
+  mapReleaseRow,
+  mapAutomationRow,
+  mapFormRow,
+  mapKbRow,
+  DEFAULT_WORKFLOW_CONFIG,
+  DEFAULT_PROJECT_INTEGRATIONS,
 } from './db.js';
 import {
   DEFAULT_PREFERENCES,
@@ -59,6 +66,40 @@ const PRIORITY_LABELS = {
   low: 'Baixa',
   none: 'Nenhuma',
 };
+
+const TYPE_LABELS = {
+  epic: 'Épico',
+  story: 'História',
+  task: 'Tarefa',
+  feature: 'Funcionalidade',
+  bug: 'Bug',
+  improvement: 'Melhoria',
+  chore: 'Manutenção',
+  incident: 'Incidente (ITSM)',
+  service_request: 'Pedido de Serviço',
+  change: 'Alteração (Change)',
+};
+
+const APPROVAL_LABELS = {
+  none: 'Sem aprovação exigida',
+  pending: 'Aguardar Aprovação',
+  approved: 'Aprovado',
+  rejected: 'Rejeitado',
+};
+
+const COLOR_NAMES = {
+  '#007CFF': 'Azul Elétrico',
+  '#38A3FF': 'Azul Celeste',
+  '#0052CC': 'Azul Cobalto',
+  '#0091EA': 'Azul Oceano',
+  '#00B8D9': 'Turquesa',
+  '#2962FF': 'Azul Safira',
+};
+
+function describeColor(hex) {
+  const up = String(hex || '').toUpperCase();
+  return COLOR_NAMES[up] || 'Azul Personalizado';
+}
 
 const AVATAR_COLORS = ['#007CFF', '#0052CC', '#2979FF', '#0091EA', '#0288D1'];
 
@@ -118,39 +159,174 @@ function addSystemActivity(issueId, userId, content) {
   return act;
 }
 
+function evaluateAutomationsForIssue({ projectId, issueRow, triggerType, actorUser }) {
+  const rules = db
+    .prepare('SELECT * FROM automations WHERE project_id = ? AND enabled = 1 AND trigger_type = ?')
+    .all(projectId, triggerType);
+
+  if (rules.length === 0) return [];
+  const generatedActivities = [];
+  const now = new Date().toISOString();
+
+  for (const rule of rules) {
+    let matches = false;
+    if (rule.condition_type === 'always') matches = true;
+    else if (rule.condition_type === 'priority_is_urgent' && issueRow.priority === 'urgent') matches = true;
+    else if (rule.condition_type === 'type_is_bug' && (issueRow.type === 'bug' || issueRow.type === 'incident')) matches = true;
+    else if (rule.condition_type === 'type_is_incident' && issueRow.type === 'incident') matches = true;
+    else if (rule.condition_type === 'status_is_in_review' && issueRow.status === 'in_review') matches = true;
+
+    if (!matches) continue;
+
+    let actionDesc = '';
+    if (rule.action_type === 'assign_to_creator' && !issueRow.assignee_id) {
+      db.prepare('UPDATE issues SET assignee_id = ?, updated_at = ? WHERE id = ?').run(actorUser.id, now, issueRow.id);
+      issueRow.assignee_id = actorUser.id;
+      actionDesc = `Atribuiu automaticamente a ${actorUser.name}`;
+    } else if (rule.action_type === 'set_status_in_progress' && issueRow.status !== 'in_progress') {
+      db.prepare("UPDATE issues SET status = 'in_progress', updated_at = ? WHERE id = ?").run(now, issueRow.id);
+      issueRow.status = 'in_progress';
+      actionDesc = 'Moveu automaticamente para Em Curso';
+    } else if (rule.action_type === 'require_approval' && issueRow.approval_status === 'none') {
+      db.prepare("UPDATE issues SET approval_status = 'pending', updated_at = ? WHERE id = ?").run(now, issueRow.id);
+      issueRow.approval_status = 'pending';
+      actionDesc = 'Exigiu aprovação (Aguardar Aprovação)';
+    } else if (rule.action_type === 'add_qa_subtasks') {
+      const subs = JSON.parse(issueRow.subtasks_json || '[]');
+      const newSubs = [
+        ...subs,
+        { id: crypto.randomUUID(), title: 'Reproduzir e isolar causa raiz', done: false },
+        { id: crypto.randomUUID(), title: 'Validar correção em ambiente de testes', done: false },
+      ];
+      db.prepare('UPDATE issues SET subtasks_json = ?, updated_at = ? WHERE id = ?').run(
+        JSON.stringify(newSubs),
+        now,
+        issueRow.id
+      );
+      issueRow.subtasks_json = JSON.stringify(newSubs);
+      actionDesc = 'Adicionou checklist automática de QA';
+    } else if (rule.action_type === 'post_comment') {
+      actionDesc = rule.action_payload || 'Regra automática executada';
+    }
+
+    if (actionDesc) {
+      db.prepare('UPDATE automations SET runs_count = runs_count + 1, last_run_at = ? WHERE id = ?').run(now, rule.id);
+      generatedActivities.push(
+        addSystemActivity(issueRow.id, actorUser.id, `[Automação: ${rule.name}] ${actionDesc}`)
+      );
+      recordProjectAudit({
+        projectId,
+        actorUser,
+        entityType: 'automation',
+        entityId: rule.id,
+        entityLabel: `${rule.name} → ${issueRow.key}`,
+        action: 'executed',
+        summary: `Automação "${rule.name}" executada em ${issueRow.key}: ${actionDesc}`,
+        changes: [{ field: 'Regra', from: rule.trigger_type, to: actionDesc }],
+      });
+    }
+  }
+
+  return generatedActivities;
+}
+
 function updateIssueRow(id, patch, actorUser) {
   const actorId = typeof actorUser === 'string' ? actorUser : actorUser.id;
   const current = db.prepare('SELECT * FROM issues WHERE id = ?').get(id);
   if (!current) return null;
 
+  const projectRow = db.prepare('SELECT * FROM projects WHERE id = ?').get(current.project_id);
+  let workflowConfig = DEFAULT_WORKFLOW_CONFIG;
+  try {
+    if (projectRow?.workflow_json) {
+      workflowConfig = { ...DEFAULT_WORKFLOW_CONFIG, ...JSON.parse(projectRow.workflow_json) };
+    }
+  } catch {}
+
   const now = new Date().toISOString();
+  let nextStatus = patch.status !== undefined ? patch.status : current.status;
+  let nextApproval = patch.approvalStatus !== undefined ? patch.approvalStatus : current.approval_status;
+  let nextAssignee = patch.assigneeId !== undefined ? patch.assigneeId : current.assignee_id;
+
+  // Enforce project workflow rules automatically
+  if (nextStatus === 'in_review' && current.status !== 'in_review' && workflowConfig.requireApprovalOnReview) {
+    if (nextApproval === 'none') nextApproval = 'pending';
+  }
+  if (nextStatus === 'in_progress' && current.status !== 'in_progress' && workflowConfig.autoAssignCreatorOnInProgress) {
+    if (!nextAssignee) nextAssignee = actorId;
+  }
+
   const next = {
     title: patch.title !== undefined ? String(patch.title).trim() || current.title : current.title,
     description: patch.description !== undefined ? String(patch.description) : current.description,
-    status: patch.status !== undefined ? patch.status : current.status,
+    status: nextStatus,
     priority: patch.priority !== undefined ? patch.priority : current.priority,
     type: patch.type !== undefined ? patch.type : current.type,
-    assignee_id: patch.assigneeId !== undefined ? patch.assigneeId : current.assignee_id,
+    epic_id: patch.epicId !== undefined ? patch.epicId : current.epic_id,
+    release_id: patch.releaseId !== undefined ? patch.releaseId : current.release_id,
+    assignee_id: nextAssignee,
+    reporter_id: patch.reporterId !== undefined ? patch.reporterId : current.reporter_id,
     sprint_id: patch.sprintId !== undefined ? patch.sprintId : current.sprint_id,
     estimate: patch.estimate !== undefined ? patch.estimate : current.estimate,
+    time_spent_hours: patch.timeSpentHours !== undefined ? Number(patch.timeSpentHours) : Number(current.time_spent_hours || 0),
+    time_estimate_hours:
+      patch.timeEstimateHours !== undefined
+        ? patch.timeEstimateHours !== null
+          ? Number(patch.timeEstimateHours)
+          : null
+        : current.time_estimate_hours,
+    start_date: patch.startDate !== undefined ? patch.startDate : current.start_date,
     due_date: patch.dueDate !== undefined ? patch.dueDate : current.due_date,
-    labels_json: patch.labels !== undefined ? JSON.stringify(patch.labels) : current.labels_json,
-    subtasks_json: patch.subtasks !== undefined ? JSON.stringify(patch.subtasks) : current.subtasks_json,
-    blocked_by_json: patch.blockedBy !== undefined ? JSON.stringify(patch.blockedBy) : current.blocked_by_json,
-    position: patch.position !== undefined ? Number(patch.position) : current.position,
+    component: patch.component !== undefined ? String(patch.component) : current.component || '',
+    environment: patch.environment !== undefined ? String(patch.environment) : current.environment || '',
+    approval_status: nextApproval,
+    labels_json:
+      patch.labels !== undefined
+        ? JSON.stringify(patch.labels)
+        : patch.labelIds !== undefined
+        ? JSON.stringify(patch.labelIds)
+        : current.labels_json,
+    subtasks_json:
+      patch.subtasks !== undefined
+        ? JSON.stringify(
+            patch.subtasks.map((s) => ({
+              id: s.id,
+              title: s.title,
+              done: Boolean(s.done ?? s.completed),
+              completed: Boolean(s.done ?? s.completed),
+            }))
+          )
+        : current.subtasks_json,
+    blocked_by_json:
+      patch.blockedBy !== undefined
+        ? JSON.stringify(
+            Array.isArray(patch.blockedBy)
+              ? patch.blockedBy
+              : patch.blockedBy
+              ? [String(patch.blockedBy)]
+              : []
+          )
+        : current.blocked_by_json,
+    links_json: patch.links !== undefined ? JSON.stringify(patch.links) : current.links_json || '[]',
+    attachments_json: patch.attachments !== undefined ? JSON.stringify(patch.attachments) : current.attachments_json || '[]',
+    position: patch.position !== undefined ? Number(patch.position) : patch.order !== undefined ? Number(patch.order) : current.position,
   };
 
   db.prepare(`
     UPDATE issues SET
       title = ?, description = ?, status = ?, priority = ?, type = ?,
-      assignee_id = ?, sprint_id = ?, estimate = ?, due_date = ?,
-      labels_json = ?, subtasks_json = ?, blocked_by_json = ?,
+      epic_id = ?, release_id = ?, assignee_id = ?, reporter_id = ?, sprint_id = ?,
+      estimate = ?, time_spent_hours = ?, time_estimate_hours = ?,
+      start_date = ?, due_date = ?, component = ?, environment = ?, approval_status = ?,
+      labels_json = ?, subtasks_json = ?, blocked_by_json = ?, links_json = ?, attachments_json = ?,
       position = ?, updated_at = ?
     WHERE id = ?
   `).run(
     next.title, next.description, next.status, next.priority, next.type,
-    next.assignee_id, next.sprint_id, next.estimate, next.due_date,
-    next.labels_json, next.subtasks_json, next.blocked_by_json,
+    next.epic_id, next.release_id, next.assignee_id, next.reporter_id, next.sprint_id,
+    next.estimate, next.time_spent_hours, next.time_estimate_hours,
+    next.start_date, next.due_date, next.component, next.environment, next.approval_status,
+    next.labels_json, next.subtasks_json, next.blocked_by_json, next.links_json, next.attachments_json,
     next.position, now, id
   );
 
@@ -173,6 +349,35 @@ function updateIssueRow(id, patch, actorUser) {
     const toP = PRIORITY_LABELS[next.priority] || next.priority;
     generatedActivities.push(addSystemActivity(id, actorId, `Alterou a prioridade para "${toP}"`));
     auditChanges.push({ field: 'Prioridade', from: fromP, to: toP });
+  }
+  if (next.type !== current.type) {
+    const fromT = TYPE_LABELS[current.type] || current.type;
+    const toT = TYPE_LABELS[next.type] || next.type;
+    auditChanges.push({ field: 'Tipo', from: fromT, to: toT });
+  }
+  if (next.epic_id !== current.epic_id) {
+    const oldEp = current.epic_id
+      ? db.prepare('SELECT key FROM issues WHERE id = ?').get(current.epic_id)?.key || 'Épico'
+      : 'Nenhum';
+    const newEp = next.epic_id
+      ? db.prepare('SELECT key FROM issues WHERE id = ?').get(next.epic_id)?.key || 'Épico'
+      : 'Nenhum';
+    auditChanges.push({ field: 'Épico', from: oldEp, to: newEp });
+  }
+  if (next.release_id !== current.release_id) {
+    const oldRel = current.release_id
+      ? db.prepare('SELECT name FROM releases WHERE id = ?').get(current.release_id)?.name || 'Versão'
+      : 'Sem versão';
+    const newRel = next.release_id
+      ? db.prepare('SELECT name FROM releases WHERE id = ?').get(next.release_id)?.name || 'Versão'
+      : 'Sem versão';
+    auditChanges.push({ field: 'Lançamento', from: oldRel, to: newRel });
+  }
+  if (next.approval_status !== current.approval_status) {
+    const fromAp = APPROVAL_LABELS[current.approval_status] || current.approval_status;
+    const toAp = APPROVAL_LABELS[next.approval_status] || next.approval_status;
+    generatedActivities.push(addSystemActivity(id, actorId, `Aprovação do workflow: "${toAp}"`));
+    auditChanges.push({ field: 'Aprovação', from: fromAp, to: toAp });
   }
   if (next.sprint_id !== current.sprint_id) {
     const oldSp = current.sprint_id
@@ -200,9 +405,23 @@ function updateIssueRow(id, patch, actorUser) {
   }
   if (next.estimate !== current.estimate) {
     auditChanges.push({
-      field: 'Pontos',
+      field: 'Story Points',
       from: current.estimate ?? '—',
       to: next.estimate ?? '—',
+    });
+  }
+  if (next.time_spent_hours !== Number(current.time_spent_hours || 0)) {
+    auditChanges.push({
+      field: 'Horas Registadas',
+      from: `${current.time_spent_hours || 0}h`,
+      to: `${next.time_spent_hours}h`,
+    });
+  }
+  if (next.start_date !== current.start_date) {
+    auditChanges.push({
+      field: 'Início',
+      from: current.start_date || '—',
+      to: next.start_date || '—',
     });
   }
   if (next.due_date !== current.due_date) {
@@ -210,6 +429,13 @@ function updateIssueRow(id, patch, actorUser) {
       field: 'Prazo',
       from: current.due_date || '—',
       to: next.due_date || '—',
+    });
+  }
+  if (next.component !== (current.component || '')) {
+    auditChanges.push({
+      field: 'Componente',
+      from: current.component || '—',
+      to: next.component || '—',
     });
   }
   if (next.description !== current.description) {
@@ -227,13 +453,40 @@ function updateIssueRow(id, patch, actorUser) {
   if (next.labels_json !== current.labels_json) {
     auditChanges.push({ field: 'Etiquetas', from: 'anteriores', to: 'atualizadas' });
   }
-  if (next.blocked_by_json !== current.blocked_by_json) {
-    auditChanges.push({ field: 'Bloqueadores', from: 'anteriores', to: 'atualizados' });
+  if (next.blocked_by_json !== current.blocked_by_json || next.links_json !== (current.links_json || '[]')) {
+    auditChanges.push({ field: 'Ligações / Bloqueadores', from: 'anteriores', to: 'atualizados' });
+  }
+  if (next.attachments_json !== (current.attachments_json || '[]')) {
+    const prevAtt = JSON.parse(current.attachments_json || '[]');
+    const nextAtt = JSON.parse(next.attachments_json || '[]');
+    auditChanges.push({ field: 'Anexos', from: prevAtt.length, to: nextAtt.length });
+  }
+
+  // Trigger automations on status or urgent priority change
+  const refreshedRow = db.prepare('SELECT * FROM issues WHERE id = ?').get(id);
+  if (typeof actorUser === 'object') {
+    if (next.status !== current.status) {
+      const autoActs = evaluateAutomationsForIssue({
+        projectId: current.project_id,
+        issueRow: refreshedRow,
+        triggerType: 'status_changed',
+        actorUser,
+      });
+      generatedActivities.push(...autoActs);
+    }
+    if (next.priority === 'urgent' && current.priority !== 'urgent') {
+      const autoActs = evaluateAutomationsForIssue({
+        projectId: current.project_id,
+        issueRow: refreshedRow,
+        triggerType: 'priority_urgent',
+        actorUser,
+      });
+      generatedActivities.push(...autoActs);
+    }
   }
 
   let auditLog = null;
   if (auditChanges.length > 0 && typeof actorUser === 'object') {
-    const summary = auditChanges.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · ');
     auditLog = recordProjectAudit({
       projectId: current.project_id,
       actorUser,
@@ -262,6 +515,197 @@ function wouldCreateGroupCycle(groupId, candidateParentId) {
     curr = row?.parent_id || null;
   }
   return false;
+}
+
+async function handleRovoAssist(body, authUser) {
+  const mode = String(body.mode || 'format_description');
+  const projectId = body.projectId || null;
+  const issueTitle = String(body.title || '').trim();
+  const issueDesc = String(body.description || '').trim();
+  const customPrompt = String(body.prompt || '').trim();
+
+  // Gather project context
+  const projectIssues = projectId
+    ? db.prepare('SELECT * FROM issues WHERE project_id = ?').all(projectId).map(mapIssueRow)
+    : db
+        .prepare(
+          `SELECT i.* FROM issues i
+           JOIN project_members pm ON pm.project_id = i.project_id
+           WHERE pm.user_id = ?`
+        )
+        .all(authUser.id)
+        .map(mapIssueRow);
+
+  const members = projectId
+    ? db
+        .prepare(
+          `SELECT u.id, u.name, u.role FROM project_members pm
+           JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ?`
+        )
+        .all(projectId)
+    : [];
+
+  // Calculate deterministic intelligent insights
+  const openIssues = projectIssues.filter((i) => i.status !== 'done' && i.status !== 'canceled');
+  const urgentOpen = openIssues.filter((i) => i.priority === 'urgent');
+  const blockedOpen = openIssues.filter((i) => i.blockedBy.length > 0);
+  const unestimated = openIssues.filter((i) => !i.estimate);
+
+  // Recommend least-loaded team member for auto-assignment
+  let recommendedAssignee = null;
+  if (members.length > 0) {
+    const loads = members.map((m) => {
+      const assigned = openIssues.filter((i) => i.assigneeId === m.id);
+      const pts = assigned.reduce((acc, i) => acc + (i.estimate || 2), 0);
+      return { member: m, count: assigned.length, points: pts };
+    });
+    loads.sort((a, b) => a.points - b.points);
+    recommendedAssignee = loads[0];
+  }
+
+  // If GEMINI_API_KEY is available in process.env, call @google/genai gemini-4-hydrogen
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const sysInstruction =
+        'És o Rovo Intelligence, o assistente de inteligência artificial integrado no Giro (plataforma de gestão ágil estilo Jira). Responde sempre em português de Portugal claro, estruturado e conciso, sem nunca mencionar códigos hexadecimais de cores.';
+
+      let promptText = customPrompt;
+      if (mode === 'format_description') {
+        promptText = `Estrutura e melhora a descrição para o ticket "${issueTitle}". Rascunho atual: "${issueDesc || 'Sem descrição'}". Inclui secções claras: Contexto, Critérios de Aceitação (lista) e Notas Técnicas.`;
+      } else if (mode === 'risk_analysis') {
+        promptText = `Analisa os riscos deste projeto ágil: ${openIssues.length} itens abertos, ${urgentOpen.length} urgentes, ${blockedOpen.length} bloqueados e ${unestimated.length} sem estimativa. Títulos urgentes: ${urgentOpen.map((u) => u.key + ' ' + u.title).join('; ')}. Dá um resumo executivo de riscos, temas principais e 3 ações recomendadas.`;
+      } else if (mode === 'status_update') {
+        promptText = `Gera uma atualização de estado executiva para a equipa sobre o progresso do projeto (${projectIssues.filter((i) => i.status === 'done').length} concluídas, ${openIssues.length} em curso/por fazer).`;
+      } else if (mode === 'nl_to_jql') {
+        promptText = `Converte o pedido "${customPrompt || issueTitle}" numa consulta JQL válida usando os campos: project, status (triage, todo, in_progress, in_review, done, canceled), priority (urgent, high, medium, low, none), type (epic, story, task, feature, bug, improvement, chore, incident, service_request, change), assignee. Devolve apenas a linha JQL.`;
+      }
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptText,
+        config: {
+          systemInstruction: sysInstruction,
+        },
+      });
+
+      if (response.text) {
+        return {
+          source: 'gemini',
+          text: response.text.trim(),
+          recommendedAssignee: recommendedAssignee?.member || null,
+          recommendedLoadPoints: recommendedAssignee?.points ?? 0,
+          suggestedSubtasks: [
+            'Validar requisitos e critérios de aceitação',
+            'Implementar e testar casos limite',
+            'Submeter para revisão e atualizar documentação',
+          ],
+        };
+      }
+    } catch {
+      // Fall through to deterministic structured engine if key is not configured or offline
+    }
+  }
+
+  // Deterministic structured Rovo Intelligence output (works 100% offline/hermetically)
+  if (mode === 'format_description') {
+    const formatted = [
+      `### Contexto & Objetivo`,
+      issueDesc
+        ? issueDesc
+        : `Implementar e validar "${issueTitle || 'este item'}" garantindo conformidade com o fluxo ágil do projeto.`,
+      ``,
+      `### Critérios de Aceitação`,
+      `- [ ] Funcionalidade validada em ambiente de testes sem regressões`,
+      `- [ ] Estado e estimativa atualizados no quadro e cronograma`,
+      `- [ ] Revisão concluída e registada no histórico de auditoria`,
+      ``,
+      `### Impacto Técnico & SLA`,
+      `- Prioridade e dependências verificadas pela equipa.`,
+    ].join('\n');
+
+    return {
+      source: 'rovo-engine',
+      text: formatted,
+      recommendedAssignee: recommendedAssignee?.member || null,
+      recommendedLoadPoints: recommendedAssignee?.points ?? 0,
+      suggestedSubtasks: [
+        `Especificar critérios de "${issueTitle || 'item'}"`,
+        'Executar implementação e testes unitários',
+        'Validar em revisão e atualizar release',
+      ],
+    };
+  }
+
+  if (mode === 'nl_to_jql') {
+    const q = (customPrompt || issueTitle).toLowerCase();
+    const parts = [];
+    if (q.includes('bug') || q.includes('erro')) parts.push('type = bug');
+    if (q.includes('épico') || q.includes('epic')) parts.push('type = epic');
+    if (q.includes('incidente') || q.includes('itsm')) parts.push('type = incident');
+    if (q.includes('urgent') || q.includes('crític')) parts.push('priority = urgent');
+    else if (q.includes('alta')) parts.push('priority = high');
+    if (q.includes('curso') || q.includes('progresso')) parts.push('status = in_progress');
+    else if (q.includes('revisão') || q.includes('review')) parts.push('status = in_review');
+    else if (q.includes('conclu')) parts.push('status = done');
+    else if (q.includes('abert') || q.includes('pendent')) parts.push('status != done');
+    if (q.includes('mim') || q.includes('minha')) parts.push('assignee = me');
+    const jqlOut = parts.length > 0 ? `${parts.join(' AND ')} ORDER BY priority` : 'status != done ORDER BY priority';
+    return {
+      source: 'rovo-engine',
+      text: jqlOut,
+      recommendedAssignee: recommendedAssignee?.member || null,
+    };
+  }
+
+  if (mode === 'status_update') {
+    const doneCount = projectIssues.filter((i) => i.status === 'done').length;
+    const inProgCount = projectIssues.filter((i) => i.status === 'in_progress').length;
+    const reviewCount = projectIssues.filter((i) => i.status === 'in_review').length;
+    const totalPts = projectIssues.reduce((acc, i) => acc + (i.estimate || 0), 0);
+    const donePts = projectIssues
+      .filter((i) => i.status === 'done')
+      .reduce((acc, i) => acc + (i.estimate || 0), 0);
+
+    return {
+      source: 'rovo-engine',
+      text: [
+        `📊 **Relatório de Estado Rovo Intelligence**`,
+        `• **Progresso Global:** ${doneCount}/${projectIssues.length} itens concluídos (${donePts}/${totalPts} story points entregues).`,
+        `• **Fluxo em Execução:** ${inProgCount} em curso e ${reviewCount} em revisão.`,
+        `• **Pontos de Atenção:** ${urgentOpen.length} item(ns) urgente(s) ativo(s) e ${blockedOpen.length} item(ns) com bloqueadores.`,
+        recommendedAssignee
+          ? `• **Recomendação de Capacidade:** ${recommendedAssignee.member.name} tem a menor carga atual (${recommendedAssignee.points} pts ativos).`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      recommendedAssignee: recommendedAssignee?.member || null,
+    };
+  }
+
+  // Default: risk_analysis & theme analysis
+  return {
+    source: 'rovo-engine',
+    text: [
+      `🔍 **Análise de Riscos, Temas e Capacidade (Rovo IA)**`,
+      `1. **Riscos de Entrega:** Detetados ${urgentOpen.length} itens urgentes abertos, ${blockedOpen.length} itens bloqueados por dependências e ${unestimated.length} itens sem estimativa de pontos.`,
+      `2. **Análise de Temas:** O trabalho concentra-se em Arquitetura Core (${projectIssues.filter((i) => i.type === 'feature' || i.type === 'story').length} histórias/funcionalidades), Qualidade & Bugs (${projectIssues.filter((i) => i.type === 'bug').length}) e Operações ITSM (${projectIssues.filter((i) => i.type === 'incident' || i.type === 'service_request').length}).`,
+      recommendedAssignee
+        ? `3. **Atribuição Inteligente:** Sugerimos atribuir o próximo item prioritário a **${recommendedAssignee.member.name}** (${recommendedAssignee.member.role}), que possui ${recommendedAssignee.points} story points em aberto.`
+        : `3. **Recomendação:** Estimar os itens pendentes na fila de Triagem antes de fechar o planeamento do ciclo.`,
+    ].join('\n\n'),
+    recommendedAssignee: recommendedAssignee?.member || null,
+    recommendedLoadPoints: recommendedAssignee?.points ?? 0,
+  };
 }
 
 async function handleApi(req, res, pathname) {
@@ -296,7 +740,7 @@ async function handleApi(req, res, pathname) {
     const count = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
     const avatarColor = AVATAR_COLORS[count % AVATAR_COLORS.length];
 
-    // New accounts start with onboarding_completed = 0 and ZERO demo projects!
+    // New accounts ALWAYS start with onboarding_completed = 0 and ZERO demo projects!
     db.prepare(
       'INSERT INTO users (id, name, email, password_hash, role, initials, avatar_color, onboarding_completed, preferences_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)'
     ).run(id, name, email, passwordHash, role, initials, avatarColor, JSON.stringify(DEFAULT_PREFERENCES), new Date().toISOString());
@@ -304,7 +748,12 @@ async function handleApi(req, res, pathname) {
     const session = createSession(db, id);
     const user = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
 
-    return sendJson(res, 201, { user }, { 'Set-Cookie': getSessionCookieHeader(session.token) });
+    return sendJson(
+      res,
+      201,
+      { user, token: session.token },
+      { 'Set-Cookie': getSessionCookieHeader(session.token, undefined, req) }
+    );
   }
 
   if (method === 'POST' && pathname === '/api/auth/login') {
@@ -328,12 +777,17 @@ async function handleApi(req, res, pathname) {
     const session = createSession(db, row.id);
     const user = sanitizeUser(row);
 
-    return sendJson(res, 200, { user }, { 'Set-Cookie': getSessionCookieHeader(session.token) });
+    return sendJson(
+      res,
+      200,
+      { user, token: session.token },
+      { 'Set-Cookie': getSessionCookieHeader(session.token, undefined, req) }
+    );
   }
 
   if (method === 'POST' && pathname === '/api/auth/logout') {
     deleteSessionByReq(db, req);
-    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': getClearSessionCookieHeader() });
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': getClearSessionCookieHeader(req) });
   }
 
   const authUser = getAuthenticatedUser(db, req);
@@ -395,6 +849,13 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
   }
 
+  // --- ROVO AI / INTELLIGENCE ---
+  if (method === 'POST' && pathname === '/api/rovo/assist') {
+    const body = await readJsonBody(req);
+    const result = await handleRovoAssist(body, authUser);
+    return sendJson(res, 200, result);
+  }
+
   // --- HIERARCHICAL PROJECT GROUPS (USER-OWNED) ---
   if (method === 'POST' && pathname === '/api/groups') {
     const body = await readJsonBody(req);
@@ -444,7 +905,7 @@ async function handleApi(req, res, pathname) {
     const changes = [];
     if (name !== current.name) changes.push({ field: 'Nome do Grupo', from: current.name, to: name });
     if (parentId !== current.parent_id) changes.push({ field: 'Hierarquia', from: oldGroupPath, to: newGroupPath });
-    if (color !== current.color) changes.push({ field: 'Cor do Grupo', from: current.color, to: color });
+    if (color !== current.color) changes.push({ field: 'Cor do Grupo', from: describeColor(current.color), to: describeColor(color) });
     if (description !== current.description) changes.push({ field: 'Descrição', from: current.description || '—', to: description || '—' });
 
     if (changes.length > 0) {
@@ -505,7 +966,7 @@ async function handleApi(req, res, pathname) {
     }
   }
 
-  // --- PROJECTS (WITH MEMBERSHIP & PERMISSIONS) ---
+  // --- PROJECTS (WITH TEMPLATES, GOVERNANCE, WORKFLOWS & PERMISSIONS) ---
   if (method === 'POST' && pathname === '/api/projects') {
     const body = await readJsonBody(req);
     const rawKey = String(body.key || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -517,11 +978,16 @@ async function handleApi(req, res, pathname) {
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
+    const template = body.template || 'scrum';
+    const managementStyle = body.managementStyle || 'team_managed';
+    const workflowConfig = body.workflowConfig
+      ? { ...DEFAULT_WORKFLOW_CONFIG, ...body.workflowConfig }
+      : DEFAULT_WORKFLOW_CONFIG;
 
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare(
-        'INSERT INTO projects (id, group_id, key, name, description, color, wip_in_progress, wip_in_review, next_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO projects (id, group_id, key, name, description, color, template, management_style, wip_in_progress, wip_in_review, workflow_json, integrations_json, next_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         id,
         body.groupId || null,
@@ -529,8 +995,12 @@ async function handleApi(req, res, pathname) {
         name,
         String(body.description || ''),
         String(body.color || '#007CFF'),
+        template,
+        managementStyle,
         Math.max(1, Number(body.wipInProgress || 4)),
         Math.max(1, Number(body.wipInReview || 3)),
+        JSON.stringify(workflowConfig),
+        JSON.stringify(DEFAULT_PROJECT_INTEGRATIONS),
         1,
         now
       );
@@ -549,9 +1019,13 @@ async function handleApi(req, res, pathname) {
         entityLabel: `${rawKey} · ${name}`,
         action: 'created',
         summary: gPath
-          ? `Criou o projeto ${rawKey} · ${name} no grupo ${gPath}`
-          : `Criou o projeto ${rawKey} · ${name}`,
-        changes: [{ field: 'Grupo', from: '—', to: gPath || 'Raiz (Sem grupo)' }],
+          ? `Criou o projeto ${rawKey} · ${name} (${template.toUpperCase()}) no grupo ${gPath}`
+          : `Criou o projeto ${rawKey} · ${name} (${template.toUpperCase()})`,
+        changes: [
+          { field: 'Grupo', from: '—', to: gPath || 'Raiz (Sem grupo)' },
+          { field: 'Modelo', from: '—', to: template.toUpperCase() },
+          { field: 'Governação', from: '—', to: managementStyle === 'company_managed' ? 'Gerido pela Empresa' : 'Gerido pela Equipa' },
+        ],
       });
 
       db.exec('COMMIT');
@@ -586,31 +1060,49 @@ async function handleApi(req, res, pathname) {
     const description = body.description !== undefined ? String(body.description) : current.description;
     const color = body.color !== undefined ? String(body.color) : current.color;
     const groupId = body.groupId !== undefined ? body.groupId || null : current.group_id;
+    const template = body.template !== undefined ? String(body.template) : current.template || 'scrum';
+    const managementStyle =
+      body.managementStyle !== undefined ? String(body.managementStyle) : current.management_style || 'team_managed';
     const wipInProgress = body.wipInProgress !== undefined ? Math.max(1, Number(body.wipInProgress)) : current.wip_in_progress;
     const wipInReview = body.wipInReview !== undefined ? Math.max(1, Number(body.wipInReview)) : current.wip_in_review;
 
+    const workflowJson =
+      body.workflowConfig !== undefined ? JSON.stringify(body.workflowConfig) : current.workflow_json || JSON.stringify(DEFAULT_WORKFLOW_CONFIG);
+    const integrationsJson =
+      body.integrations !== undefined ? JSON.stringify(body.integrations) : current.integrations_json || JSON.stringify(DEFAULT_PROJECT_INTEGRATIONS);
+
     const oldGroupPath = resolveGroupPath(current.group_id);
     db.prepare(
-      'UPDATE projects SET group_id = ?, name = ?, description = ?, color = ?, wip_in_progress = ?, wip_in_review = ? WHERE id = ?'
-    ).run(groupId, name, description, color, wipInProgress, wipInReview, id);
+      'UPDATE projects SET group_id = ?, name = ?, description = ?, color = ?, template = ?, management_style = ?, wip_in_progress = ?, wip_in_review = ?, workflow_json = ?, integrations_json = ? WHERE id = ?'
+    ).run(groupId, name, description, color, template, managementStyle, wipInProgress, wipInReview, workflowJson, integrationsJson, id);
 
     const newGroupPath = resolveGroupPath(groupId);
     const changes = [];
     if (name !== current.name) changes.push({ field: 'Nome', from: current.name, to: name });
     if (groupId !== current.group_id) changes.push({ field: 'Grupo', from: oldGroupPath || 'Raiz', to: newGroupPath || 'Raiz' });
+    if (template !== (current.template || 'scrum')) changes.push({ field: 'Modelo', from: current.template || 'scrum', to: template });
+    if (managementStyle !== (current.management_style || 'team_managed')) {
+      changes.push({
+        field: 'Governação',
+        from: current.management_style === 'company_managed' ? 'Empresa' : 'Equipa',
+        to: managementStyle === 'company_managed' ? 'Empresa' : 'Equipa',
+      });
+    }
     if (wipInProgress !== current.wip_in_progress) changes.push({ field: 'WIP Em Curso', from: current.wip_in_progress, to: wipInProgress });
     if (wipInReview !== current.wip_in_review) changes.push({ field: 'WIP Revisão', from: current.wip_in_review, to: wipInReview });
-    if (color !== current.color) changes.push({ field: 'Cor', from: current.color, to: color });
+    if (color !== current.color) changes.push({ field: 'Cor', from: describeColor(current.color), to: describeColor(color) });
+    if (workflowJson !== (current.workflow_json || '{}')) changes.push({ field: 'Regras de Workflow', from: 'anteriores', to: 'atualizadas' });
+    if (integrationsJson !== (current.integrations_json || '[]')) changes.push({ field: 'Integrações', from: 'anteriores', to: 'atualizadas' });
 
     if (changes.length > 0) {
       recordProjectAudit({
         projectId: id,
         actorUser: authUser,
-        entityType: 'project',
+        entityType: body.workflowConfig ? 'workflow' : 'project',
         entityId: id,
         entityLabel: `${current.key} · ${name}`,
         action: 'updated',
-        summary: `Atualizou definições de ${current.key} · ${name}`,
+        summary: `Atualizou configuração de ${current.key} · ${name}`,
         changes,
       });
     }
@@ -655,19 +1147,16 @@ async function handleApi(req, res, pathname) {
     }
 
     let role = ['admin', 'editor', 'viewer'].includes(body.role) ? body.role : 'editor';
-    // Non-admin/non-owner editors cannot escalate privileges to admin
     if (!canManageProject(member) && role === 'admin') {
       role = 'editor';
     }
     const canInvite = role === 'admin' ? 1 : body.canInvite ? 1 : 0;
 
-    // Check if already a member
     const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(inviteeEmail);
     if (existingUser && getMemberRole(projectId, existingUser.id)) {
       return sendJson(res, 409, { error: 'Este utilizador já faz parte do projeto.' });
     }
 
-    // Revoke older pending invites to same email in same project
     db.prepare(
       "UPDATE project_invitations SET status = 'revoked' WHERE project_id = ? AND LOWER(invitee_email) = LOWER(?) AND status = 'pending'"
     ).run(projectId, inviteeEmail);
@@ -882,7 +1371,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, getBootstrapDataForUser(authUser.id, authUser.email));
   }
 
-  // --- ISSUES (PERMISSION GUARDED) ---
+  // --- ISSUES (PERMISSION GUARDED + AUTOMATIONS) ---
   if (method === 'POST' && pathname === '/api/issues/bulk') {
     const body = await readJsonBody(req);
     const ids = Array.isArray(body.ids) ? body.ids : [];
@@ -968,15 +1457,48 @@ async function handleApi(req, res, pathname) {
       db.prepare(`
         INSERT INTO issues (
           id, project_id, key, title, description, status, priority, type,
-          assignee_id, sprint_id, estimate, due_date, labels_json, subtasks_json,
-          blocked_by_json, position, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          epic_id, release_id, assignee_id, reporter_id, sprint_id, estimate,
+          time_spent_hours, time_estimate_hours, start_date, due_date,
+          component, environment, approval_status,
+          labels_json, subtasks_json, blocked_by_json, links_json, attachments_json,
+          position, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        id, project.id, key, title, String(body.description || ''), body.status || 'todo',
-        body.priority || 'medium', body.type || 'feature', body.assigneeId ?? null,
-        body.sprintId ?? null, body.estimate ?? null, body.dueDate ?? null,
-        JSON.stringify(body.labels || []), JSON.stringify(body.subtasks || []),
-        JSON.stringify(body.blockedBy || []), body.position ?? position, now, now
+        id,
+        project.id,
+        key,
+        title,
+        String(body.description || ''),
+        body.status || 'todo',
+        body.priority || 'medium',
+        body.type || 'feature',
+        body.epicId ?? null,
+        body.releaseId ?? null,
+        body.assigneeId ?? null,
+        body.reporterId ?? authUser.id,
+        body.sprintId ?? null,
+        body.estimate ?? null,
+        Number(body.timeSpentHours || 0),
+        body.timeEstimateHours !== undefined && body.timeEstimateHours !== null ? Number(body.timeEstimateHours) : null,
+        body.startDate ?? null,
+        body.dueDate ?? null,
+        String(body.component || ''),
+        String(body.environment || ''),
+        body.approvalStatus || 'none',
+        JSON.stringify(body.labels || body.labelIds || []),
+        JSON.stringify(body.subtasks || []),
+        JSON.stringify(
+          Array.isArray(body.blockedBy)
+            ? body.blockedBy
+            : body.blockedBy
+            ? [String(body.blockedBy)]
+            : []
+        ),
+        JSON.stringify(body.links || []),
+        JSON.stringify(body.attachments || []),
+        body.position ?? position,
+        now,
+        now
       );
 
       const act = addSystemActivity(id, authUser.id, `Criou ${key}`);
@@ -987,9 +1509,21 @@ async function handleApi(req, res, pathname) {
         entityId: id,
         entityLabel: key,
         action: 'created',
-        summary: `Criou a tarefa ${key}: "${title}"`,
-        changes: [{ field: 'Estado inicial', from: '—', to: STATUS_LABELS[body.status || 'todo'] || 'Por Fazer' }],
+        summary: `Criou ${TYPE_LABELS[body.type || 'feature'] || 'item'} ${key}: "${title}"`,
+        changes: [
+          { field: 'Estado inicial', from: '—', to: STATUS_LABELS[body.status || 'todo'] || 'Por Fazer' },
+          { field: 'Tipo', from: '—', to: TYPE_LABELS[body.type || 'feature'] || 'Funcionalidade' },
+        ],
       });
+
+      const createdRow = db.prepare('SELECT * FROM issues WHERE id = ?').get(id);
+      evaluateAutomationsForIssue({
+        projectId: project.id,
+        issueRow: createdRow,
+        triggerType: 'issue_created',
+        actorUser: authUser,
+      });
+
       db.exec('COMMIT');
 
       const issue = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(id));
@@ -1188,6 +1722,344 @@ async function handleApi(req, res, pathname) {
       db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  // --- RELEASES / VERSIONS ---
+  if (method === 'POST' && pathname === '/api/releases') {
+    const body = await readJsonBody(req);
+    const name = String(body.name || '').trim();
+    const projectId = body.projectId;
+    if (!name || !projectId) return sendJson(res, 400, { error: 'Nome da versão e projeto são obrigatórios.' });
+
+    const member = getMemberRole(projectId, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão para criar lançamentos.' });
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const status = body.status || 'unreleased';
+    db.prepare(
+      'INSERT INTO releases (id, project_id, name, description, status, release_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, projectId, name, String(body.description || ''), status, body.releaseDate || null, now);
+
+    const auditLog = recordProjectAudit({
+      projectId,
+      actorUser: authUser,
+      entityType: 'release',
+      entityId: id,
+      entityLabel: name,
+      action: 'created',
+      summary: `Criou a versão de lançamento "${name}"`,
+      changes: [{ field: 'Estado', from: '—', to: status === 'released' ? 'Lançado' : 'Por lançar' }],
+    });
+
+    const release = mapReleaseRow(db.prepare('SELECT * FROM releases WHERE id = ?').get(id));
+    return sendJson(res, 201, { release, auditLog });
+  }
+
+  const releaseMatch = pathname.match(/^\/api\/releases\/([^/]+)$/);
+  if (releaseMatch && method === 'PATCH') {
+    const id = releaseMatch[1];
+    const current = db.prepare('SELECT * FROM releases WHERE id = ?').get(id);
+    if (!current) return sendJson(res, 404, { error: 'Versão não encontrada.' });
+    const member = getMemberRole(current.project_id, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    const body = await readJsonBody(req);
+    const nextStatus = body.status || current.status;
+    const nextName = body.name !== undefined ? String(body.name).trim() || current.name : current.name;
+    const nextDesc = body.description !== undefined ? String(body.description) : current.description;
+    const nextDate = body.releaseDate !== undefined ? body.releaseDate : current.release_date;
+
+    db.prepare('UPDATE releases SET name = ?, description = ?, status = ?, release_date = ? WHERE id = ?').run(
+      nextName, nextDesc, nextStatus, nextDate, id
+    );
+
+    const auditLog = recordProjectAudit({
+      projectId: current.project_id,
+      actorUser: authUser,
+      entityType: 'release',
+      entityId: id,
+      entityLabel: nextName,
+      action: 'updated',
+      summary: `Atualizou lançamento "${nextName}" (${nextStatus === 'released' ? 'Lançado' : nextStatus})`,
+      changes: [{ field: 'Estado', from: current.status, to: nextStatus }],
+    });
+
+    const release = mapReleaseRow(db.prepare('SELECT * FROM releases WHERE id = ?').get(id));
+    return sendJson(res, 200, { release, auditLog });
+  }
+
+  if (releaseMatch && method === 'DELETE') {
+    const id = releaseMatch[1];
+    const current = db.prepare('SELECT * FROM releases WHERE id = ?').get(id);
+    if (!current) return sendJson(res, 404, { error: 'Versão não encontrada.' });
+    const member = getMemberRole(current.project_id, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    db.prepare('UPDATE issues SET release_id = NULL WHERE release_id = ?').run(id);
+    db.prepare('DELETE FROM releases WHERE id = ?').run(id);
+    const auditLog = recordProjectAudit({
+      projectId: current.project_id,
+      actorUser: authUser,
+      entityType: 'release',
+      entityId: id,
+      entityLabel: current.name,
+      action: 'deleted',
+      summary: `Eliminou a versão "${current.name}"`,
+      changes: [{ field: 'Lançamento', from: current.name, to: 'Eliminado' }],
+    });
+    return sendJson(res, 200, { deletedId: id, auditLog });
+  }
+
+  // --- AUTOMATIONS (NO-CODE RULES) ---
+  if (method === 'POST' && pathname === '/api/automations') {
+    const body = await readJsonBody(req);
+    const name = String(body.name || '').trim();
+    const projectId = body.projectId;
+    if (!name || !projectId) return sendJson(res, 400, { error: 'Nome da regra e projeto são obrigatórios.' });
+
+    const member = getMemberRole(projectId, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO automations (id, project_id, name, trigger_type, condition_type, action_type, action_payload, enabled, runs_count, last_run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, ?)'
+    ).run(
+      id,
+      projectId,
+      name,
+      body.trigger || 'issue_created',
+      body.condition || body.conditionText || 'always',
+      body.action || 'assign_to_creator',
+      String(body.actionPayload || ''),
+      now
+    );
+
+    const auditLog = recordProjectAudit({
+      projectId,
+      actorUser: authUser,
+      entityType: 'automation',
+      entityId: id,
+      entityLabel: name,
+      action: 'created',
+      summary: `Criou regra de automação "${name}"`,
+      changes: [{ field: 'Gatilho → Ação', from: body.trigger || 'issue_created', to: body.action || 'assign_to_creator' }],
+    });
+
+    const automation = mapAutomationRow(db.prepare('SELECT * FROM automations WHERE id = ?').get(id));
+    return sendJson(res, 201, { automation, auditLog });
+  }
+
+  const autoMatch = pathname.match(/^\/api\/automations\/([^/]+)$/);
+  if (autoMatch && method === 'PATCH') {
+    const id = autoMatch[1];
+    const current = db.prepare('SELECT * FROM automations WHERE id = ?').get(id);
+    if (!current) return sendJson(res, 404, { error: 'Automação não encontrada.' });
+    const member = getMemberRole(current.project_id, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    const body = await readJsonBody(req);
+    const enabled = body.enabled !== undefined ? (body.enabled ? 1 : 0) : current.enabled;
+    db.prepare('UPDATE automations SET enabled = ? WHERE id = ?').run(enabled, id);
+
+    const auditLog = recordProjectAudit({
+      projectId: current.project_id,
+      actorUser: authUser,
+      entityType: 'automation',
+      entityId: id,
+      entityLabel: current.name,
+      action: 'updated',
+      summary: `${enabled ? 'Ativou' : 'Desativou'} a regra de automação "${current.name}"`,
+      changes: [{ field: 'Estado da Regra', from: current.enabled ? 'Ativa' : 'Inativa', to: enabled ? 'Ativa' : 'Inativa' }],
+    });
+
+    const automation = mapAutomationRow(db.prepare('SELECT * FROM automations WHERE id = ?').get(id));
+    return sendJson(res, 200, { automation, auditLog });
+  }
+
+  if (autoMatch && method === 'DELETE') {
+    const id = autoMatch[1];
+    const current = db.prepare('SELECT * FROM automations WHERE id = ?').get(id);
+    if (!current) return sendJson(res, 404, { error: 'Automação não encontrada.' });
+    const member = getMemberRole(current.project_id, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    db.prepare('DELETE FROM automations WHERE id = ?').run(id);
+    const auditLog = recordProjectAudit({
+      projectId: current.project_id,
+      actorUser: authUser,
+      entityType: 'automation',
+      entityId: id,
+      entityLabel: current.name,
+      action: 'deleted',
+      summary: `Removeu a regra de automação "${current.name}"`,
+      changes: [{ field: 'Automação', from: current.name, to: 'Eliminada' }],
+    });
+    return sendJson(res, 200, { deletedId: id, auditLog });
+  }
+
+  // --- INTAKE FORMS ---
+  if (method === 'POST' && pathname === '/api/forms') {
+    const body = await readJsonBody(req);
+    const title = String(body.title || '').trim();
+    const projectId = body.projectId;
+    if (!title || !projectId) return sendJson(res, 400, { error: 'Título e projeto são obrigatórios.' });
+
+    const member = getMemberRole(projectId, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const fields = Array.isArray(body.fields) && body.fields.length > 0 ? body.fields : ['Resumo', 'Descrição Detalhada', 'Impacto'];
+    const targetType = body.defaultType || body.targetType || 'service_request';
+    db.prepare(
+      'INSERT INTO intake_forms (id, project_id, title, description, default_type, default_priority, fields_json, submissions_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)'
+    ).run(
+      id,
+      projectId,
+      title,
+      String(body.description || ''),
+      targetType,
+      body.defaultPriority || 'medium',
+      JSON.stringify(fields),
+      now
+    );
+
+    const auditLog = recordProjectAudit({
+      projectId,
+      actorUser: authUser,
+      entityType: 'form',
+      entityId: id,
+      entityLabel: title,
+      action: 'created',
+      summary: `Criou formulário de recolha "${title}"`,
+      changes: [{ field: 'Tipo padrão', from: '—', to: TYPE_LABELS[targetType] || 'Pedido' }],
+    });
+
+    const form = mapFormRow(db.prepare('SELECT * FROM intake_forms WHERE id = ?').get(id));
+    return sendJson(res, 201, { form, auditLog });
+  }
+
+  const formSubmitMatch = pathname.match(/^\/api\/forms\/([^/]+)\/submit$/);
+  if (formSubmitMatch && method === 'POST') {
+    const formId = formSubmitMatch[1];
+    const formRow = db.prepare('SELECT * FROM intake_forms WHERE id = ?').get(formId);
+    if (!formRow) return sendJson(res, 404, { error: 'Formulário não encontrado.' });
+
+    const body = await readJsonBody(req);
+    const summaryTitle = String(body.title || '').trim();
+    if (!summaryTitle) return sendJson(res, 400, { error: 'O resumo do pedido é obrigatório.' });
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(formRow.project_id);
+      const keyNumber = project.next_number;
+      const key = `${project.key}-${keyNumber}`;
+      db.prepare('UPDATE projects SET next_number = ? WHERE id = ?').run(keyNumber + 1, project.id);
+      db.prepare('UPDATE intake_forms SET submissions_count = submissions_count + 1 WHERE id = ?').run(formId);
+
+      const now = new Date().toISOString();
+      const issueId = crypto.randomUUID();
+      db.prepare(`
+        INSERT INTO issues (
+          id, project_id, key, title, description, status, priority, type,
+          epic_id, release_id, assignee_id, reporter_id, sprint_id, estimate,
+          time_spent_hours, time_estimate_hours, start_date, due_date,
+          component, environment, approval_status,
+          labels_json, subtasks_json, blocked_by_json, links_json, attachments_json,
+          position, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'triage', ?, ?, NULL, NULL, NULL, ?, NULL, NULL, 0, NULL, ?, NULL, 'Portal Formulários', '', 'none', '[]', '[]', '[]', '[]', '[]', 100, ?, ?)
+      `).run(
+        issueId,
+        project.id,
+        key,
+        summaryTitle,
+        String(body.description || `Submetido via formulário "${formRow.title}"`),
+        body.priority || formRow.default_priority,
+        body.type || formRow.default_type,
+        authUser.id,
+        now.slice(0, 10),
+        now,
+        now
+      );
+
+      addSystemActivity(issueId, authUser.id, `Submetido através do formulário "${formRow.title}"`);
+      recordProjectAudit({
+        projectId: project.id,
+        actorUser: authUser,
+        entityType: 'form',
+        entityId: issueId,
+        entityLabel: `${formRow.title} → ${key}`,
+        action: 'submitted',
+        summary: `Submeteu pedido via formulário "${formRow.title}" criando ${key}`,
+        changes: [{ field: 'Ticket Criado', from: formRow.title, to: `${key} (${summaryTitle})` }],
+      });
+
+      db.exec('COMMIT');
+      const createdIssue = mapIssueRow(db.prepare('SELECT * FROM issues WHERE id = ?').get(issueId));
+      return sendJson(res, 201, {
+        ...getBootstrapDataForUser(authUser.id, authUser.email),
+        issue: createdIssue,
+      });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // --- KNOWLEDGE BASE (ITSM / CONFLUENCE DOCS) ---
+  if (method === 'POST' && pathname === '/api/kb') {
+    const body = await readJsonBody(req);
+    const title = String(body.title || '').trim();
+    const projectId = body.projectId;
+    if (!title || !projectId) return sendJson(res, 400, { error: 'Título e projeto são obrigatórios.' });
+
+    const member = getMemberRole(projectId, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const category = body.category || 'Processos Ágeis';
+    db.prepare(
+      'INSERT INTO kb_articles (id, project_id, title, category, content, linked_issues_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, projectId, title, category, String(body.content || ''), JSON.stringify(body.linkedIssueIds || []), now);
+
+    const auditLog = recordProjectAudit({
+      projectId,
+      actorUser: authUser,
+      entityType: 'kb',
+      entityId: id,
+      entityLabel: title,
+      action: 'created',
+      summary: `Publicou artigo na Base de Conhecimento: "${title}"`,
+      changes: [{ field: 'Categoria', from: '—', to: category }],
+    });
+
+    const article = mapKbRow(db.prepare('SELECT * FROM kb_articles WHERE id = ?').get(id));
+    return sendJson(res, 201, { article, auditLog });
+  }
+
+  const kbMatch = pathname.match(/^\/api\/kb\/([^/]+)$/);
+  if (kbMatch && method === 'DELETE') {
+    const id = kbMatch[1];
+    const current = db.prepare('SELECT * FROM kb_articles WHERE id = ?').get(id);
+    if (!current) return sendJson(res, 404, { error: 'Artigo não encontrado.' });
+    const member = getMemberRole(current.project_id, authUser.id);
+    if (!canEditContent(member)) return sendJson(res, 403, { error: 'Sem permissão.' });
+
+    db.prepare('DELETE FROM kb_articles WHERE id = ?').run(id);
+    const auditLog = recordProjectAudit({
+      projectId: current.project_id,
+      actorUser: authUser,
+      entityType: 'kb',
+      entityId: id,
+      entityLabel: current.title,
+      action: 'deleted',
+      summary: `Removeu artigo da Base de Conhecimento: "${current.title}"`,
+      changes: [{ field: 'Artigo', from: current.title, to: 'Eliminado' }],
+    });
+    return sendJson(res, 200, { deletedId: id, auditLog });
   }
 
   if (method === 'POST' && pathname === '/api/labels') {

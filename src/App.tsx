@@ -14,11 +14,11 @@ import {
   useMediaQuery,
 } from '@mui/material';
 import {
-  HistoryRounded,
+  BoltRounded,
   InboxRounded,
-  RefreshRounded,
+  InsightsRounded,
+  TimelineRounded,
   ViewKanbanRounded,
-  ViewListRounded,
 } from '@mui/icons-material';
 import { api } from './api';
 import type {
@@ -27,14 +27,17 @@ import type {
   GroupByMode,
   Issue,
   IssueStatus,
-  Label,
   Project,
   ProjectGroup,
+  ProjectManagementStyle,
+  ProjectTemplate,
   ScopeSelection,
   Sprint,
+  SwimlaneMode,
   User,
   UserPreferences,
   ViewMode,
+  WorkflowConfig,
 } from './types';
 import { buildGiroTheme } from './theme';
 import { GiroGradientDefs } from './components/Icons';
@@ -45,6 +48,10 @@ import { BoardView } from './components/BoardView';
 import { ListView } from './components/ListView';
 import { TriageView } from './components/TriageView';
 import { SprintsView } from './components/SprintsView';
+import { RoadmapView } from './components/RoadmapView';
+import { CalendarView } from './components/CalendarView';
+import { ReportsView } from './components/ReportsView';
+import { OperationsView } from './components/OperationsView';
 import { HistoryView } from './components/HistoryView';
 import { IssueDrawer } from './components/IssueDrawer';
 import { CreateIssueModal } from './components/CreateIssueModal';
@@ -52,6 +59,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { GroupModal, ProjectModal, SettingsModal, ShortcutsModal } from './components/Modals';
 import { EmptyWorkspaceState, OnboardingTour } from './components/OnboardingTour';
 import { InvitationsInboxModal, TeamModal } from './components/TeamModal';
+import { evaluateJql } from './utils/jql';
 
 const DEFAULT_PREFERENCES: UserPreferences = {
   themePalette: 'azure',
@@ -61,10 +69,16 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   defaultView: 'board',
   showTriageOnBoard: true,
   confirmDelete: true,
+  defaultSwimlane: 'none',
+  estimationUnit: 'points',
+  dataResidency: 'eu_frankfurt',
+  ssoEnforced: false,
 };
 
 const DEFAULT_FILTERS: FilterState = {
   search: '',
+  jqlQuery: '',
+  jqlMode: false,
   statuses: [],
   priorities: [],
   assigneeId: 'all',
@@ -100,6 +114,10 @@ export function App() {
     labels: [],
     sprints: [],
     issues: [],
+    releases: [],
+    automations: [],
+    forms: [],
+    kbArticles: [],
     activities: [],
     auditLogs: [],
     pendingInvitations: [],
@@ -112,6 +130,7 @@ export function App() {
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [activePreset, setActivePreset] = useState<'mine' | 'urgent' | null>(null);
   const [groupBy, setGroupBy] = useState<GroupByMode>('status');
+  const [swimlaneBy, setSwimlaneBy] = useState<SwimlaneMode>('none');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
@@ -120,6 +139,7 @@ export function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createDefaultStatus, setCreateDefaultStatus] = useState<IssueStatus>('todo');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -155,6 +175,11 @@ export function App() {
     }
   }, []);
 
+  const refreshData = useCallback(async () => {
+    const payload = await api.bootstrap();
+    applyBootstrap(payload);
+  }, [applyBootstrap]);
+
   const loadWorkspace = useCallback(
     async (user: User) => {
       setCurrentUser(user);
@@ -178,7 +203,7 @@ export function App() {
       .finally(() => setAuthChecking(false));
   }, [loadWorkspace]);
 
-  // Collaborative background sync (shared progress across project members)
+  // Collaborative background sync
   useEffect(() => {
     if (!currentUser) return;
     const sync = () => {
@@ -187,7 +212,7 @@ export function App() {
         .then((payload) => setData(payload))
         .catch(() => {});
     };
-    const timer = setInterval(sync, 8000);
+    const timer = setInterval(sync, 10000);
     window.addEventListener('focus', sync);
     return () => {
       clearInterval(timer);
@@ -207,6 +232,40 @@ export function App() {
 
   const isMobile = useMediaQuery(muiTheme.breakpoints.down('md'));
 
+  // Enrich projects with memberCount & issues with comments from activities
+  const enrichedProjects = useMemo(() => {
+    const countMap: Record<string, number> = {};
+    for (const m of data.members) {
+      countMap[m.projectId] = (countMap[m.projectId] || 0) + 1;
+    }
+    return data.projects.map((p) => ({
+      ...p,
+      memberCount: countMap[p.id] || 1,
+    }));
+  }, [data.projects, data.members]);
+
+  const enrichedIssues = useMemo(() => {
+    const commentsByIssue: Record<string, Issue['comments']> = {};
+    for (const act of data.activities) {
+      if (act.kind === 'comment') {
+        if (!commentsByIssue[act.issueId]) commentsByIssue[act.issueId] = [];
+        commentsByIssue[act.issueId].push({
+          id: act.id,
+          authorId: act.userId,
+          body: act.content,
+          createdAt: act.createdAt,
+        });
+      }
+    }
+    return data.issues.map((iss) => ({
+      ...iss,
+      identifier: iss.identifier || iss.key || '',
+      labelIds: iss.labelIds || iss.labels || [],
+      order: iss.order ?? iss.position ?? 0,
+      comments: commentsByIssue[iss.id] || iss.comments || [],
+    }));
+  }, [data.issues, data.activities]);
+
   const handleUpdatePreferences = useCallback(
     async (patch: Partial<UserPreferences>) => {
       const next = { ...preferences, ...patch };
@@ -221,17 +280,14 @@ export function App() {
     [preferences, notify]
   );
 
-  const handleUpdateProfile = useCallback(
-    async (name: string, role: string) => {
-      const res = await api.updatePreferences({ name, role });
-      setCurrentUser(res.user);
-      setData((curr) => ({
-        ...curr,
-        users: curr.users.map((u) => (u.id === res.user.id ? res.user : u)),
-      }));
-    },
-    []
-  );
+  const handleUpdateProfile = useCallback(async (name: string, role: string) => {
+    const res = await api.updatePreferences({ name, role });
+    setCurrentUser(res.user);
+    setData((curr) => ({
+      ...curr,
+      users: curr.users.map((u) => (u.id === res.user.id ? res.user : u)),
+    }));
+  }, []);
 
   const handleLogout = useCallback(async () => {
     await api.logout();
@@ -242,12 +298,20 @@ export function App() {
     setTourOpen(false);
   }, []);
 
+  const activeScopeProjectId = scope.type === 'project' ? scope.projectId || scope.id || null : null;
+  const activeScopeGroupId = scope.type === 'group' ? scope.groupId || scope.id || null : null;
+
   const scopedProjects = useMemo(() => {
-    if (scope.type === 'all') return data.projects;
-    if (scope.type === 'project') return data.projects.filter((p) => p.id === scope.id);
-    const groupIds = collectDescendantGroupIds(data.groups, scope.id);
-    return data.projects.filter((p) => p.groupId && groupIds.has(p.groupId));
-  }, [data.projects, data.groups, scope]);
+    if (scope.type === 'all') return enrichedProjects;
+    if (scope.type === 'project' && activeScopeProjectId) {
+      return enrichedProjects.filter((p) => p.id === activeScopeProjectId);
+    }
+    if (scope.type === 'group' && activeScopeGroupId) {
+      const groupIds = collectDescendantGroupIds(data.groups, activeScopeGroupId);
+      return enrichedProjects.filter((p) => p.groupId && groupIds.has(p.groupId));
+    }
+    return enrichedProjects;
+  }, [enrichedProjects, data.groups, scope.type, activeScopeProjectId, activeScopeGroupId]);
 
   const scopedProjectIds = useMemo(
     () => new Set(scopedProjects.map((p) => p.id)),
@@ -255,37 +319,61 @@ export function App() {
   );
 
   const selectedProject = useMemo(
-    () => (scope.type === 'project' ? data.projects.find((p) => p.id === scope.id) : undefined),
-    [data.projects, scope]
+    () => (activeScopeProjectId ? enrichedProjects.find((p) => p.id === activeScopeProjectId) || null : null),
+    [enrichedProjects, activeScopeProjectId]
   );
-
-  const activeProjectForTeam = selectedProject || scopedProjects[0] || data.projects[0];
-  const activeProjectTeamCount = activeProjectForTeam
-    ? data.members.filter((m) => m.projectId === activeProjectForTeam.id).length
-    : 0;
 
   const editableProjects = useMemo(
-    () => data.projects.filter((p) => p.myRole && p.myRole !== 'viewer'),
-    [data.projects]
+    () => enrichedProjects.filter((p) => p.myRole && p.myRole !== 'viewer'),
+    [enrichedProjects]
   );
 
-  const canCreateIssue = editableProjects.length > 0 && (!selectedProject || selectedProject.myRole !== 'viewer');
-  const isReadOnlyViewer = Boolean(selectedProject && selectedProject.myRole === 'viewer');
+  const canCreateIssue =
+    editableProjects.length > 0 && (!selectedProject || selectedProject.myRole !== 'viewer');
 
   const projectScopedIssues = useMemo(() => {
-    if (scope.type === 'all') return data.issues;
-    return data.issues.filter((i) => scopedProjectIds.has(i.projectId));
-  }, [data.issues, scope.type, scopedProjectIds]);
+    if (scope.type === 'all') return enrichedIssues;
+    return enrichedIssues.filter((i) => scopedProjectIds.has(i.projectId));
+  }, [enrichedIssues, scope.type, scopedProjectIds]);
 
   const activeSprintIds = useMemo(
     () => new Set(data.sprints.filter((s) => s.status === 'active').map((s) => s.id)),
     [data.sprints]
   );
 
-  const filteredIssues = useMemo(() => {
+  // JQL + Standard Filter Pipeline
+  const { filteredIssues, jqlValid, jqlError } = useMemo(() => {
+    let base = projectScopedIssues;
+    let valid = true;
+    let errorMsg: string | undefined;
+
+    if (filters.jqlMode && filters.jqlQuery?.trim()) {
+      const res = evaluateJql(filters.jqlQuery, base, {
+        currentUserId: currentUser?.id,
+        projects: enrichedProjects,
+        users: data.users,
+        sprints: data.sprints,
+        labels: data.labels,
+        releases: data.releases || [],
+      });
+      valid = res.valid;
+      errorMsg = res.error;
+      if (res.valid) {
+        base = res.issues;
+      }
+    }
+
     const q = filters.search.trim().toLowerCase();
-    return projectScopedIssues.filter((issue) => {
-      if (q && !issue.key.toLowerCase().includes(q) && !issue.title.toLowerCase().includes(q)) {
+    const out = base.filter((issue) => {
+      if (
+        q &&
+        !issue.identifier.toLowerCase().includes(q) &&
+        !issue.title.toLowerCase().includes(q) &&
+        !(issue.description || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      if (filters.statuses.length > 0 && !filters.statuses.includes(issue.status)) {
         return false;
       }
       if (filters.priorities.length > 0 && !filters.priorities.includes(issue.priority)) {
@@ -301,10 +389,13 @@ export function App() {
       ) {
         return false;
       }
-      if (filters.labelId !== 'all' && !issue.labels.includes(filters.labelId)) {
+      if (filters.labelId !== 'all' && !issue.labelIds.includes(filters.labelId)) {
         return false;
       }
-      if (filters.sprintFilter === 'backlog' && issue.sprintId !== null) {
+      if (
+        (filters.sprintFilter === 'backlog' || filters.sprintFilter === 'none') &&
+        issue.sprintId !== null
+      ) {
         return false;
       }
       if (
@@ -316,6 +407,7 @@ export function App() {
       if (
         filters.sprintFilter !== 'all' &&
         filters.sprintFilter !== 'backlog' &&
+        filters.sprintFilter !== 'none' &&
         filters.sprintFilter !== 'active' &&
         issue.sprintId !== filters.sprintFilter
       ) {
@@ -323,30 +415,43 @@ export function App() {
       }
       return true;
     });
-  }, [projectScopedIssues, filters, activeSprintIds]);
+
+    return { filteredIssues: out, jqlValid: valid, jqlError: errorMsg };
+  }, [
+    projectScopedIssues,
+    filters,
+    activeSprintIds,
+    currentUser?.id,
+    enrichedProjects,
+    data.users,
+    data.sprints,
+    data.labels,
+    data.releases,
+  ]);
+
+  const issueCountsByProject = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const iss of enrichedIssues) {
+      map[iss.projectId] = (map[iss.projectId] || 0) + 1;
+    }
+    return map;
+  }, [enrichedIssues]);
+
+  const issueCountsByGroup = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const g of data.groups) {
+      const tree = collectDescendantGroupIds(data.groups, g.id);
+      const pIds = new Set(
+        enrichedProjects.filter((p) => p.groupId && tree.has(p.groupId)).map((p) => p.id)
+      );
+      map[g.id] = enrichedIssues.filter((i) => pIds.has(i.projectId)).length;
+    }
+    return map;
+  }, [data.groups, enrichedProjects, enrichedIssues]);
 
   const triageIssues = useMemo(
     () => projectScopedIssues.filter((i) => i.status === 'triage'),
     [projectScopedIssues]
-  );
-
-  const urgentCount = useMemo(
-    () =>
-      data.issues.filter(
-        (i) => i.priority === 'urgent' && i.status !== 'done' && i.status !== 'canceled'
-      ).length,
-    [data.issues]
-  );
-
-  const myCount = useMemo(
-    () =>
-      currentUser
-        ? data.issues.filter(
-            (i) =>
-              i.assigneeId === currentUser.id && i.status !== 'done' && i.status !== 'canceled'
-          ).length
-        : 0,
-    [data.issues, currentUser]
   );
 
   const scopedAuditLogs = useMemo(() => {
@@ -354,9 +459,38 @@ export function App() {
     return data.auditLogs.filter((l) => scopedProjectIds.has(l.projectId));
   }, [data.auditLogs, scope.type, scopedProjectIds]);
 
+  const scopedReleases = useMemo(() => {
+    const rels = data.releases || [];
+    if (scope.type === 'all') return rels;
+    return rels.filter((r) => scopedProjectIds.has(r.projectId));
+  }, [data.releases, scope.type, scopedProjectIds]);
+
+  const scopedAutomations = useMemo(() => {
+    const autos = data.automations || [];
+    if (scope.type === 'all') return autos;
+    return autos.filter((a) => scopedProjectIds.has(a.projectId));
+  }, [data.automations, scope.type, scopedProjectIds]);
+
+  const scopedForms = useMemo(() => {
+    const list = data.forms || data.intakeForms || [];
+    if (scope.type === 'all') return list;
+    return list.filter((f) => scopedProjectIds.has(f.projectId));
+  }, [data.forms, data.intakeForms, scope.type, scopedProjectIds]);
+
+  const scopedKbArticles = useMemo(() => {
+    const list = data.kbArticles || [];
+    if (scope.type === 'all') return list;
+    return list.filter((k) => scopedProjectIds.has(k.projectId));
+  }, [data.kbArticles, scope.type, scopedProjectIds]);
+
+  const scopedSprints = useMemo(() => {
+    if (scope.type === 'all') return data.sprints;
+    return data.sprints.filter((s) => scopedProjectIds.has(s.projectId));
+  }, [data.sprints, scope.type, scopedProjectIds]);
+
   const activeIssue = useMemo(
-    () => data.issues.find((i) => i.id === activeIssueId) || null,
-    [data.issues, activeIssueId]
+    () => enrichedIssues.find((i) => i.id === activeIssueId) || null,
+    [enrichedIssues, activeIssueId]
   );
 
   // CRUD Handlers
@@ -389,7 +523,7 @@ export function App() {
   );
 
   const handleCreateIssue = useCallback(
-    async (payload: Partial<Issue> & { title: string }) => {
+    async (payload: Partial<Issue>) => {
       try {
         const targetProjectId =
           payload.projectId ||
@@ -403,6 +537,7 @@ export function App() {
 
         const res = await api.createIssue({
           ...payload,
+          title: payload.title || 'Novo Item',
           projectId: targetProjectId,
         });
         setData((curr) => ({
@@ -414,34 +549,12 @@ export function App() {
             p.id === res.issue.projectId ? { ...p, nextNumber: res.nextNumber } : p
           ),
         }));
-        notify(`${res.issue.key} criada`, 'success');
+        notify(`${res.issue.identifier || res.issue.key} criado`, 'success');
       } catch (err: any) {
         notify(err.message, 'error');
       }
     },
     [selectedProject, editableProjects, notify]
-  );
-
-  const handleQuickCreateBoard = useCallback(
-    async (title: string, status: IssueStatus) => {
-      const targetProjectId =
-        (selectedProject && selectedProject.myRole !== 'viewer' ? selectedProject.id : undefined) ||
-        editableProjects[0]?.id;
-      if (!targetProjectId) {
-        notify('Sem permissão de edição para criar tarefas.', 'error');
-        return;
-      }
-      const activeSp = data.sprints.find(
-        (s) => s.projectId === targetProjectId && s.status === 'active'
-      );
-      await handleCreateIssue({
-        projectId: targetProjectId,
-        title,
-        status,
-        sprintId: status === 'triage' ? null : activeSp?.id || null,
-      });
-    },
-    [selectedProject, editableProjects, data.sprints, handleCreateIssue, notify]
   );
 
   const handleDeleteIssue = useCallback(
@@ -454,7 +567,7 @@ export function App() {
         if (res.auditLog) {
           setData((curr) => ({ ...curr, auditLogs: [res.auditLog!, ...curr.auditLogs] }));
         }
-        notify('Tarefa eliminada');
+        notify('Item eliminado');
       } catch (err: any) {
         setData((curr) => ({ ...curr, issues: prev }));
         notify(err.message, 'error');
@@ -472,19 +585,20 @@ export function App() {
         status: source.status,
         priority: source.priority,
         type: source.type,
+        epicId: source.epicId,
+        releaseId: source.releaseId,
         assigneeId: source.assigneeId,
         sprintId: source.sprintId,
         estimate: source.estimate,
-        labels: source.labels,
+        labelIds: source.labelIds,
       });
     },
     [handleCreateIssue]
   );
 
   const handleBulkUpdate = useCallback(
-    async (patch: Partial<Issue>) => {
-      if (selectedIds.length === 0) return;
-      const ids = [...selectedIds];
+    async (ids: string[], patch: Partial<Issue>) => {
+      if (ids.length === 0) return;
       const prev = data.issues;
       const idSet = new Set(ids);
       setData((curr) => ({
@@ -506,31 +620,68 @@ export function App() {
             auditLogs: res.auditLogs?.length ? [...res.auditLogs, ...curr.auditLogs] : curr.auditLogs,
           }));
         }
-        notify(`${ids.length} tarefas atualizadas`, 'success');
+        notify(`${ids.length} itens atualizados`, 'success');
       } catch (err: any) {
         setData((curr) => ({ ...curr, issues: prev }));
         notify(err.message, 'error');
       }
     },
-    [selectedIds, data.issues, notify]
+    [data.issues, notify]
   );
 
-  const handleBulkDelete = useCallback(async () => {
-    if (selectedIds.length === 0) return;
-    const ids = [...selectedIds];
-    const idSet = new Set(ids);
-    const prev = data.issues;
-    setData((curr) => ({ ...curr, issues: curr.issues.filter((i) => !idSet.has(i.id)) }));
-    setSelectedIds([]);
+  const handleBulkDelete = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const prev = data.issues;
+      setData((curr) => ({ ...curr, issues: curr.issues.filter((i) => !idSet.has(i.id)) }));
+      setSelectedIds([]);
 
-    try {
-      await api.bulkIssues({ ids, action: 'delete' });
-      notify(`${ids.length} tarefas eliminadas`);
-    } catch (err: any) {
-      setData((curr) => ({ ...curr, issues: prev }));
-      notify(err.message, 'error');
-    }
-  }, [selectedIds, data.issues, notify]);
+      try {
+        await api.bulkIssues({ ids, action: 'delete' });
+        notify(`${ids.length} itens eliminados`);
+      } catch (err: any) {
+        setData((curr) => ({ ...curr, issues: prev }));
+        notify(err.message, 'error');
+      }
+    },
+    [data.issues, notify]
+  );
+
+  const handleAddSubtask = useCallback(
+    async (issueId: string, title: string) => {
+      const target = enrichedIssues.find((i) => i.id === issueId);
+      if (!target) return;
+      const nextSubtasks = [
+        ...target.subtasks,
+        { id: `st-${Date.now()}`, title, done: false, completed: false },
+      ];
+      await handleUpdateIssue(issueId, { subtasks: nextSubtasks });
+    },
+    [enrichedIssues, handleUpdateIssue]
+  );
+
+  const handleToggleSubtask = useCallback(
+    async (issueId: string, subtaskId: string) => {
+      const target = enrichedIssues.find((i) => i.id === issueId);
+      if (!target) return;
+      const nextSubtasks = target.subtasks.map((st) =>
+        st.id === subtaskId ? { ...st, done: !st.completed, completed: !st.completed } : st
+      );
+      await handleUpdateIssue(issueId, { subtasks: nextSubtasks });
+    },
+    [enrichedIssues, handleUpdateIssue]
+  );
+
+  const handleDeleteSubtask = useCallback(
+    async (issueId: string, subtaskId: string) => {
+      const target = enrichedIssues.find((i) => i.id === issueId);
+      if (!target) return;
+      const nextSubtasks = target.subtasks.filter((st) => st.id !== subtaskId);
+      await handleUpdateIssue(issueId, { subtasks: nextSubtasks });
+    },
+    [enrichedIssues, handleUpdateIssue]
+  );
 
   const handleAddComment = useCallback(
     async (issueId: string, content: string) => {
@@ -548,12 +699,6 @@ export function App() {
     [notify]
   );
 
-  const handleCreateLabel = useCallback(async (name: string, color: string): Promise<Label> => {
-    const res = await api.createLabel(name, color);
-    setData((curr) => ({ ...curr, labels: [...curr.labels, res.label] }));
-    return res.label;
-  }, []);
-
   const handleCreateSprint = useCallback(
     async (payload: {
       projectId: string;
@@ -570,7 +715,7 @@ export function App() {
           sprints: [...curr.sprints, res.sprint],
           auditLogs: res.auditLog ? [res.auditLog, ...curr.auditLogs] : curr.auditLogs,
         }));
-        notify(`Ciclo "${res.sprint.name}" criado`, 'success');
+        notify(`Sprint "${res.sprint.name}" criado`, 'success');
       } catch (err: any) {
         notify(err.message, 'error');
       }
@@ -583,7 +728,7 @@ export function App() {
       try {
         const payload = await api.updateSprint(id, patch);
         applyBootstrap(payload);
-        notify('Ciclo atualizado', 'success');
+        notify('Sprint atualizado', 'success');
       } catch (err: any) {
         notify(err.message, 'error');
       }
@@ -601,24 +746,25 @@ export function App() {
     }) => {
       if (payload.id) {
         const res = await api.updateGroup(payload.id, payload);
-        const fresh = await api.bootstrap();
-        applyBootstrap(fresh);
+        await refreshData();
         notify(`Grupo "${res.group.name}" atualizado`, 'success');
       } else {
         const res = await api.createGroup(payload);
         setData((curr) => ({ ...curr, groups: [...curr.groups, res.group] }));
-        setScope({ type: 'group', id: res.group.id });
+        setScope({ type: 'group', groupId: res.group.id, id: res.group.id });
         notify(`Grupo "${res.group.name}" criado`, 'success');
       }
     },
-    [notify]
+    [refreshData, notify]
   );
 
   const handleDeleteGroup = useCallback(
     async (id: string) => {
       const payload = await api.deleteGroup(id);
       applyBootstrap(payload);
-      if (scope.type === 'group' && scope.id === id) setScope({ type: 'all' });
+      if (scope.type === 'group' && (scope.groupId === id || scope.id === id)) {
+        setScope({ type: 'all' });
+      }
       notify('Grupo eliminado');
     },
     [scope, applyBootstrap, notify]
@@ -632,30 +778,42 @@ export function App() {
       name: string;
       description: string;
       color: string;
+      template: ProjectTemplate;
+      managementStyle: ProjectManagementStyle;
       wipInProgress: number;
       wipInReview: number;
+      workflowConfig: WorkflowConfig;
     }) => {
       if (payload.id) {
         await api.updateProject(payload.id, payload);
-        const fresh = await api.bootstrap();
-        applyBootstrap(fresh);
-        notify(`Projeto atualizado`, 'success');
+        await refreshData();
+        notify('Projeto atualizado', 'success');
       } else {
         const res = await api.createProject(payload);
-        const fresh = await api.bootstrap();
-        applyBootstrap(fresh);
-        setScope({ type: 'project', id: res.project.id });
+        await refreshData();
+        setScope({ type: 'project', projectId: res.project.id, id: res.project.id });
         notify(`Projeto ${res.project.key} criado`, 'success');
       }
     },
-    [applyBootstrap, notify]
+    [refreshData, notify]
+  );
+
+  const handleUpdateProjectPatch = useCallback(
+    async (id: string, patch: Partial<Project>) => {
+      await api.updateProject(id, patch);
+      await refreshData();
+      notify('Configuração do projeto atualizada', 'success');
+    },
+    [refreshData, notify]
   );
 
   const handleDeleteProject = useCallback(
     async (id: string) => {
       const payload = await api.deleteProject(id);
       applyBootstrap(payload);
-      if (scope.type === 'project' && scope.id === id) setScope({ type: 'all' });
+      if (scope.type === 'project' && (scope.projectId === id || scope.id === id)) {
+        setScope({ type: 'all' });
+      }
       notify('Projeto eliminado');
     },
     [scope, applyBootstrap, notify]
@@ -719,33 +877,20 @@ export function App() {
       const now = Date.now();
       if (now - gSequenceRef.current < 800) {
         const k = e.key.toLowerCase();
-        if (k === 't') {
+        const viewMap: Record<string, ViewMode> = {
+          t: 'triage',
+          b: 'board',
+          l: 'list',
+          r: 'roadmap',
+          c: 'calendar',
+          s: 'sprints',
+          p: 'reports',
+          a: 'operations',
+          h: 'history',
+        };
+        if (viewMap[k]) {
           e.preventDefault();
-          setView('triage');
-          gSequenceRef.current = 0;
-          return;
-        }
-        if (k === 'b') {
-          e.preventDefault();
-          setView('board');
-          gSequenceRef.current = 0;
-          return;
-        }
-        if (k === 'l') {
-          e.preventDefault();
-          setView('list');
-          gSequenceRef.current = 0;
-          return;
-        }
-        if (k === 's') {
-          e.preventDefault();
-          setView('sprints');
-          gSequenceRef.current = 0;
-          return;
-        }
-        if (k === 'h') {
-          e.preventDefault();
-          setView('history');
+          setView(viewMap[k]);
           gSequenceRef.current = 0;
           return;
         }
@@ -758,7 +903,26 @@ export function App() {
 
       if (e.key.toLowerCase() === 'c' && canCreateIssue) {
         e.preventDefault();
+        setCreateDefaultStatus(view === 'triage' ? 'triage' : 'todo');
         setCreateOpen(true);
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'q') {
+        e.preventDefault();
+        setFilters((f) => ({ ...f, jqlMode: !f.jqlMode }));
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        handleApplyPreset('mine');
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'u') {
+        e.preventDefault();
+        handleApplyPreset('urgent');
         return;
       }
 
@@ -771,6 +935,12 @@ export function App() {
       if (e.key === '?') {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
         return;
       }
 
@@ -831,6 +1001,8 @@ export function App() {
     view,
     filteredIssues,
     focusedIssueId,
+    isMobile,
+    handleApplyPreset,
   ]);
 
   const showTour = Boolean(currentUser && !currentUser.onboardingCompleted) || tourOpen;
@@ -838,7 +1010,7 @@ export function App() {
   return (
     <ThemeProvider theme={muiTheme}>
       <CssBaseline />
-      <GiroGradientDefs mode={preferences.themeMode} />
+      <GiroGradientDefs />
 
       <Box className={`motion-${preferences.motionLevel}`} sx={{ height: '100vh', width: '100vw', overflow: 'hidden' }}>
         {authChecking ? (
@@ -858,241 +1030,263 @@ export function App() {
         ) : (
           <Box sx={{ height: '100%', width: '100%', display: 'flex', overflow: 'hidden' }}>
             <Sidebar
-              groups={data.groups}
-              projects={data.projects}
+              collapsed={sidebarCollapsed}
+              onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+              mobileOpen={mobileSidebarOpen}
+              onMobileClose={() => setMobileSidebarOpen(false)}
+              view={view}
+              onViewChange={(v) => {
+                setView(v);
+                setMobileSidebarOpen(false);
+              }}
               scope={scope}
-              onSelectScope={(s) => {
+              onScopeChange={(s) => {
                 setScope(s);
                 setActivePreset(null);
                 setMobileSidebarOpen(false);
               }}
-              view={view}
-              onChangeView={(v) => {
-                setView(v);
-                setMobileSidebarOpen(false);
-              }}
+              groups={data.groups}
+              projects={enrichedProjects}
               triageCount={triageIssues.length}
-              urgentCount={urgentCount}
-              myCount={myCount}
               pendingInvitesCount={data.pendingInvitations.length}
-              onApplyPreset={(p) => {
-                handleApplyPreset(p);
-                setMobileSidebarOpen(false);
-              }}
-              activePreset={activePreset}
+              issueCountsByProject={issueCountsByProject}
+              issueCountsByGroup={issueCountsByGroup}
+              totalIssuesCount={enrichedIssues.length}
               currentUser={currentUser}
-              paletteId={preferences.themePalette}
               themeMode={preferences.themeMode}
-              onToggleThemeMode={() =>
+              onToggleTheme={() =>
                 handleUpdatePreferences({
                   themeMode: preferences.themeMode === 'dark' ? 'light' : 'dark',
                 })
               }
-              onOpenCommandPalette={() => {
-                setMobileSidebarOpen(false);
-                setPaletteOpen(true);
+              onOpenCreateIssue={() => {
+                setCreateDefaultStatus(view === 'triage' ? 'triage' : 'todo');
+                setCreateOpen(true);
               }}
-              onOpenNewGroup={(parentId) => {
-                setMobileSidebarOpen(false);
-                setGroupModalState({ open: true, editing: null, defaultParentId: parentId });
-              }}
-              onEditGroup={(g) => {
-                setMobileSidebarOpen(false);
-                setGroupModalState({ open: true, editing: g, defaultParentId: g.parentId });
-              }}
-              onOpenNewProject={(groupId) => {
-                setMobileSidebarOpen(false);
-                setProjectModalState({ open: true, editing: null, defaultGroupId: groupId });
-              }}
-              onEditProject={(p) => {
-                setMobileSidebarOpen(false);
-                setProjectModalState({ open: true, editing: p, defaultGroupId: p.groupId });
-              }}
-              onOpenTeam={(p) => {
-                setMobileSidebarOpen(false);
-                setTeamProject(p);
-              }}
-              onOpenInvites={() => {
-                setMobileSidebarOpen(false);
-                setInvitesOpen(true);
-              }}
-              onOpenShortcuts={() => {
-                setMobileSidebarOpen(false);
-                setShortcutsOpen(true);
-              }}
-              onOpenSettings={() => {
-                setMobileSidebarOpen(false);
-                setSettingsOpen(true);
-              }}
+              onOpenCommandPalette={() => setPaletteOpen(true)}
+              onOpenShortcuts={() => setShortcutsOpen(true)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenTour={() => setTourOpen(true)}
+              onOpenInvites={() => setInvitesOpen(true)}
+              onOpenTeamModal={(p) => setTeamProject(p)}
+              onOpenGroupModal={(g, defaultParentId) =>
+                setGroupModalState({
+                  open: true,
+                  editing: g || null,
+                  defaultParentId: defaultParentId ?? null,
+                })
+              }
+              onDeleteGroup={(g) => handleDeleteGroup(g.id)}
+              onOpenProjectModal={(p, defaultGroupId) =>
+                setProjectModalState({
+                  open: true,
+                  editing: p || null,
+                  defaultGroupId: defaultGroupId ?? null,
+                })
+              }
+              onDeleteProject={(p) => handleDeleteProject(p.id)}
               onLogout={handleLogout}
-              collapsed={sidebarCollapsed}
-              isMobile={isMobile}
-              mobileOpen={mobileSidebarOpen}
-              onCloseMobile={() => setMobileSidebarOpen(false)}
             />
 
             <Box component="main" sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
               <TopBar
                 view={view}
+                onViewChange={setView}
                 scope={scope}
                 groups={data.groups}
-                selectedProject={selectedProject}
-                activeProjectForTeam={activeProjectForTeam}
-                teamCount={activeProjectTeamCount}
-                pendingInvitesCount={data.pendingInvitations.length}
-                canCreateIssue={canCreateIssue}
-                isReadOnlyViewer={isReadOnlyViewer}
-                filteredCount={filteredIssues.length}
-                totalCount={projectScopedIssues.length}
+                projects={enrichedProjects}
+                users={data.users}
+                labels={data.labels}
+                sprints={scopedSprints}
                 filters={filters}
-                onChangeFilters={(next) => {
+                onFiltersChange={(next) => {
                   setActivePreset(null);
                   setFilters(next);
                 }}
-                onResetFilters={() => {
-                  setActivePreset(null);
-                  setFilters(DEFAULT_FILTERS);
-                }}
-                users={data.users}
-                labels={data.labels}
-                sprints={data.sprints.filter((s) => scopedProjectIds.has(s.projectId))}
-                density={preferences.density}
-                onToggleDensity={() =>
-                  handleUpdatePreferences({
-                    density: preferences.density === 'comfortable' ? 'compact' : 'comfortable',
-                  })
-                }
                 groupBy={groupBy}
-                onChangeGroupBy={setGroupBy}
-                onOpenCreate={() => setCreateOpen(true)}
-                onOpenTeam={(p) => setTeamProject(p)}
-                onOpenInvites={() => setInvitesOpen(true)}
-                onToggleSidebar={() => {
-                  if (isMobile) setMobileSidebarOpen((v) => !v);
-                  else setSidebarCollapsed((v) => !v);
-                }}
+                onGroupByChange={setGroupBy}
+                swimlaneBy={swimlaneBy}
+                onSwimlaneChange={setSwimlaneBy}
+                jqlValid={jqlValid}
+                jqlError={jqlError}
+                visibleCount={filteredIssues.length}
+                totalCount={projectScopedIssues.length}
                 searchInputRef={searchInputRef}
+                activePreset={activePreset}
+                onTogglePreset={handleApplyPreset}
+                onOpenMobileMenu={() => setMobileSidebarOpen(true)}
+                onOpenTeamModal={(p) => setTeamProject(p)}
+                onOpenTour={() => setTourOpen(true)}
               />
 
-              {data.projects.length === 0 ? (
-                <EmptyWorkspaceState
-                  pendingInvitations={data.pendingInvitations}
-                  onCreateProject={() =>
-                    setProjectModalState({ open: true, editing: null, defaultGroupId: null })
-                  }
-                  onCreateGroup={() =>
-                    setGroupModalState({ open: true, editing: null, defaultParentId: null })
-                  }
-                  onLoadSample={async () => {
-                    const payload = await api.loadStarterSample();
-                    applyBootstrap(payload);
-                    notify('Projeto de exemplo carregado!', 'success');
-                  }}
-                  onOpenInvites={() => setInvitesOpen(true)}
-                  onAcceptInvite={async (id) => {
-                    const payload = await api.acceptInvitation(id);
-                    applyBootstrap(payload);
-                    notify('Convite aceite! Já fazes parte do projeto.', 'success');
-                  }}
-                  onOpenTour={() => setTourOpen(true)}
-                />
-              ) : (
-                <>
-                  {view === 'board' && (
-                    <BoardView
-                      issues={filteredIssues}
-                      allIssues={data.issues}
-                      users={data.users}
-                      labels={data.labels}
-                      selectedProject={selectedProject}
-                      showTriageColumn={preferences.showTriageOnBoard}
-                      density={preferences.density}
-                      activeIssueId={activeIssueId}
-                      focusedIssueId={focusedIssueId}
-                      onSelectIssue={(iss) => {
-                        setFocusedIssueId(iss.id);
-                        setActiveIssueId(iss.id);
-                      }}
-                      onMoveIssue={(id, status) => handleUpdateIssue(id, { status })}
-                      onQuickCreate={handleQuickCreateBoard}
-                    />
-                  )}
+              <Box sx={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+                {enrichedProjects.length === 0 ? (
+                  <EmptyWorkspaceState
+                    userName={currentUser.name}
+                    pendingInvitesCount={data.pendingInvitations.length}
+                    onCreateProject={() =>
+                      setProjectModalState({ open: true, editing: null, defaultGroupId: null })
+                    }
+                    onCreateGroup={() =>
+                      setGroupModalState({ open: true, editing: null, defaultParentId: null })
+                    }
+                    onOpenTour={() => setTourOpen(true)}
+                    onOpenInvites={() => setInvitesOpen(true)}
+                  />
+                ) : (
+                  <>
+                    {view === 'board' && (
+                      <BoardView
+                        issues={filteredIssues}
+                        allIssues={enrichedIssues}
+                        projects={enrichedProjects}
+                        users={data.users}
+                        labels={data.labels}
+                        releases={scopedReleases}
+                        activeProject={selectedProject}
+                        activeIssueId={activeIssueId}
+                        focusedIssueId={focusedIssueId}
+                        showTriageColumn={preferences.showTriageOnBoard}
+                        density={preferences.density}
+                        swimlaneBy={swimlaneBy}
+                        onSelectIssue={(id) => setActiveIssueId(id)}
+                        onFocusIssue={(id) => setFocusedIssueId(id)}
+                        onMoveIssueStatus={(id, status) => handleUpdateIssue(id, { status })}
+                        onOpenCreateWithStatus={(status) => {
+                          setCreateDefaultStatus(status);
+                          setCreateOpen(true);
+                        }}
+                      />
+                    )}
 
-                  {view === 'list' && (
-                    <ListView
-                      issues={filteredIssues}
-                      allIssues={data.issues}
-                      users={data.users}
-                      labels={data.labels}
-                      sprints={data.sprints}
-                      density={preferences.density}
-                      groupBy={groupBy}
-                      activeIssueId={activeIssueId}
-                      focusedIssueId={focusedIssueId}
-                      selectedIds={selectedIds}
-                      onToggleSelect={(id) =>
-                        setSelectedIds((curr) =>
-                          curr.includes(id) ? curr.filter((x) => x !== id) : [...curr, id]
-                        )
-                      }
-                      onClearSelection={() => setSelectedIds([])}
-                      onSelectIssue={(iss) => {
-                        setFocusedIssueId(iss.id);
-                        setActiveIssueId(iss.id);
-                      }}
-                      onUpdateIssue={handleUpdateIssue}
-                      onBulkUpdate={handleBulkUpdate}
-                      onBulkDelete={handleBulkDelete}
-                    />
-                  )}
+                    {view === 'list' && (
+                      <ListView
+                        issues={filteredIssues}
+                        projects={enrichedProjects}
+                        users={data.users}
+                        labels={data.labels}
+                        sprints={data.sprints}
+                        groupBy={groupBy}
+                        activeIssueId={activeIssueId}
+                        focusedIssueId={focusedIssueId}
+                        selectedIds={selectedIds}
+                        density={preferences.density}
+                        onSelectIssue={(id) => setActiveIssueId(id)}
+                        onFocusIssue={(id) => setFocusedIssueId(id)}
+                        onToggleSelectId={(id) =>
+                          setSelectedIds((curr) =>
+                            curr.includes(id) ? curr.filter((x) => x !== id) : [...curr, id]
+                          )
+                        }
+                        onClearSelection={() => setSelectedIds([])}
+                        onUpdateIssue={handleUpdateIssue}
+                        onBulkUpdate={handleBulkUpdate}
+                        onBulkDelete={handleBulkDelete}
+                        onOpenCreate={() => setCreateOpen(true)}
+                      />
+                    )}
 
-                  {view === 'triage' && (
-                    <TriageView
-                      triageIssues={triageIssues}
-                      users={data.users}
-                      sprints={data.sprints}
-                      onUpdateIssue={handleUpdateIssue}
-                      onOpenDrawer={(iss) => setActiveIssueId(iss.id)}
-                    />
-                  )}
+                    {view === 'roadmap' && (
+                      <RoadmapView
+                        issues={filteredIssues}
+                        projects={enrichedProjects}
+                        users={data.users}
+                        sprints={scopedSprints}
+                        releases={scopedReleases}
+                        onSelectIssue={(id) => setActiveIssueId(id)}
+                        onUpdateIssue={handleUpdateIssue}
+                        onOpenCreate={() => setCreateOpen(true)}
+                      />
+                    )}
 
-                  {view === 'sprints' && (
-                    <SprintsView
-                      projects={scopedProjects}
-                      selectedProjectId={selectedProject?.id || null}
-                      sprints={data.sprints}
-                      issues={projectScopedIssues}
-                      users={data.users}
-                      onSelectIssue={(iss) => setActiveIssueId(iss.id)}
-                      onUpdateIssue={handleUpdateIssue}
-                      onCreateSprint={handleCreateSprint}
-                      onUpdateSprint={handleUpdateSprint}
-                    />
-                  )}
+                    {view === 'calendar' && (
+                      <CalendarView
+                        issues={filteredIssues}
+                        sprints={scopedSprints}
+                        releases={scopedReleases}
+                        onSelectIssue={(id) => setActiveIssueId(id)}
+                        onOpenCreate={() => setCreateOpen(true)}
+                      />
+                    )}
 
-                  {view === 'history' && (
-                    <HistoryView
-                      auditLogs={scopedAuditLogs}
-                      projects={data.projects}
-                      groups={data.groups}
-                      issues={data.issues}
-                      scope={scope}
-                      onSelectIssue={(iss) => setActiveIssueId(iss.id)}
-                      onSelectScope={(s) => {
-                        setScope(s);
-                        setActivePreset(null);
-                      }}
-                    />
-                  )}
-                </>
-              )}
+                    {view === 'triage' && (
+                      <TriageView
+                        triageIssues={triageIssues}
+                        users={data.users}
+                        sprints={data.sprints}
+                        onUpdateIssue={handleUpdateIssue}
+                        onOpenDrawer={(iss) => setActiveIssueId(iss.id)}
+                      />
+                    )}
+
+                    {view === 'sprints' && (
+                      <SprintsView
+                        projects={scopedProjects}
+                        selectedProjectId={selectedProject?.id || null}
+                        sprints={data.sprints}
+                        issues={projectScopedIssues}
+                        users={data.users}
+                        onSelectIssue={(iss) => setActiveIssueId(iss.id)}
+                        onUpdateIssue={handleUpdateIssue}
+                        onCreateSprint={handleCreateSprint}
+                        onUpdateSprint={handleUpdateSprint}
+                      />
+                    )}
+
+                    {view === 'reports' && (
+                      <ReportsView
+                        issues={filteredIssues}
+                        sprints={scopedSprints}
+                        users={data.users}
+                        activeProject={selectedProject}
+                        onSelectIssue={(id) => setActiveIssueId(id)}
+                      />
+                    )}
+
+                    {view === 'operations' && (
+                      <OperationsView
+                        activeProject={selectedProject}
+                        projects={enrichedProjects}
+                        issues={projectScopedIssues}
+                        releases={scopedReleases}
+                        automations={scopedAutomations}
+                        intakeForms={scopedForms}
+                        kbArticles={scopedKbArticles}
+                        onSelectIssue={(id) => setActiveIssueId(id)}
+                        onUpdateProject={handleUpdateProjectPatch}
+                        onApplyJql={(jql) => {
+                          setFilters((f) => ({ ...f, jqlMode: true, jqlQuery: jql }));
+                          setView('list');
+                        }}
+                        onRefreshData={refreshData}
+                        notify={notify}
+                      />
+                    )}
+
+                    {view === 'history' && (
+                      <HistoryView
+                        auditLogs={scopedAuditLogs}
+                        projects={enrichedProjects}
+                        groups={data.groups}
+                        issues={enrichedIssues}
+                        scope={scope}
+                        onSelectIssue={(iss) => setActiveIssueId(iss.id)}
+                        onSelectScope={(s) => {
+                          setScope(s);
+                          setActivePreset(null);
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+              </Box>
 
               {/* Mobile Bottom Navigation */}
-              {data.projects.length > 0 && (
+              {enrichedProjects.length > 0 && (
                 <Paper
                   elevation={8}
                   sx={{
-                    display: { xs: 'block', sm: 'none' },
+                    display: { xs: 'block', md: 'none' },
                     borderTop: 1,
                     borderColor: 'divider',
                     flexShrink: 0,
@@ -1104,6 +1298,8 @@ export function App() {
                     onChange={(_, v) => setView(v as ViewMode)}
                     sx={{ height: 58, bgcolor: 'background.paper' }}
                   >
+                    <BottomNavigationAction value="board" label="Quadro" icon={<ViewKanbanRounded fontSize="small" />} />
+                    <BottomNavigationAction value="roadmap" label="Cronog." icon={<TimelineRounded fontSize="small" />} />
                     <BottomNavigationAction
                       value="triage"
                       label="Triagem"
@@ -1113,10 +1309,8 @@ export function App() {
                         </Badge>
                       }
                     />
-                    <BottomNavigationAction value="board" label="Quadro" icon={<ViewKanbanRounded fontSize="small" />} />
-                    <BottomNavigationAction value="list" label="Lista" icon={<ViewListRounded fontSize="small" />} />
-                    <BottomNavigationAction value="sprints" label="Ciclos" icon={<RefreshRounded fontSize="small" />} />
-                    <BottomNavigationAction value="history" label="Histórico" icon={<HistoryRounded fontSize="small" />} />
+                    <BottomNavigationAction value="reports" label="Relat." icon={<InsightsRounded fontSize="small" />} />
+                    <BottomNavigationAction value="operations" label="Operações" icon={<BoltRounded fontSize="small" />} />
                   </BottomNavigation>
                 </Paper>
               )}
@@ -1124,20 +1318,21 @@ export function App() {
 
             <IssueDrawer
               issue={activeIssue}
-              allIssues={data.issues}
-              projects={data.projects}
+              allIssues={enrichedIssues}
+              projects={enrichedProjects}
               users={data.users}
               labels={data.labels}
               sprints={data.sprints}
-              activities={data.activities}
-              currentUser={currentUser}
-              confirmDelete={preferences.confirmDelete}
+              releases={data.releases || []}
               onClose={() => setActiveIssueId(null)}
-              onUpdateIssue={handleUpdateIssue}
-              onDeleteIssue={handleDeleteIssue}
-              onDuplicateIssue={handleDuplicateIssue}
+              onUpdate={handleUpdateIssue}
+              onDelete={handleDeleteIssue}
+              onDuplicate={handleDuplicateIssue}
+              onAddSubtask={handleAddSubtask}
+              onToggleSubtask={handleToggleSubtask}
+              onDeleteSubtask={handleDeleteSubtask}
               onAddComment={handleAddComment}
-              onCreateLabel={handleCreateLabel}
+              notify={(msg) => notify(msg, 'info')}
             />
 
             <CreateIssueModal
@@ -1152,16 +1347,18 @@ export function App() {
               users={data.users}
               labels={data.labels}
               sprints={data.sprints}
-              defaultStatus={view === 'triage' ? 'triage' : 'todo'}
+              releases={data.releases || []}
+              epics={enrichedIssues.filter((i) => i.type === 'epic')}
+              defaultStatus={createDefaultStatus}
               onCreate={handleCreateIssue}
             />
 
             <CommandPalette
               open={paletteOpen}
               onClose={() => setPaletteOpen(false)}
-              issues={data.issues}
+              issues={enrichedIssues}
               groups={data.groups}
-              projects={data.projects}
+              projects={enrichedProjects}
               themeMode={preferences.themeMode}
               onToggleThemeMode={() =>
                 handleUpdatePreferences({
@@ -1174,18 +1371,29 @@ export function App() {
               onOpenCreate={() => canCreateIssue && setCreateOpen(true)}
               onOpenShortcuts={() => setShortcutsOpen(true)}
               onOpenSettings={() => setSettingsOpen(true)}
+              onOpenTour={() => setTourOpen(true)}
             />
 
             <OnboardingTour
               open={showTour}
-              onComplete={async (loadSample) => {
-                const payload = await api.completeOnboarding(loadSample);
-                applyBootstrap(payload);
+              userName={currentUser.name}
+              onFinish={async (action) => {
+                try {
+                  if (!currentUser.onboardingCompleted) {
+                    const payload = await api.completeOnboarding(false);
+                    applyBootstrap(payload);
+                  }
+                } catch (err) {
+                  notify(
+                    err instanceof Error ? err.message : 'Erro ao concluir o tour inicial',
+                    'error'
+                  );
+                }
                 setTourOpen(false);
-                if (loadSample) {
-                  notify('Projeto de exemplo carregado!', 'success');
-                } else {
-                  notify('Espaço pronto! Começa do zero ao teu ritmo.', 'success');
+                if (action === 'create_project') {
+                  setProjectModalState({ open: true, editing: null, defaultGroupId: null });
+                } else if (action === 'create_group') {
+                  setGroupModalState({ open: true, editing: null, defaultParentId: null });
                 }
               }}
             />
@@ -1195,7 +1403,7 @@ export function App() {
               onClose={() => setTeamProject(null)}
               project={
                 teamProject
-                  ? data.projects.find((p) => p.id === teamProject.id) || teamProject
+                  ? enrichedProjects.find((p) => p.id === teamProject.id) || teamProject
                   : null
               }
               members={data.members}

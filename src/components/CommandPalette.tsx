@@ -16,16 +16,21 @@ import {
 } from '@mui/material';
 import {
   AddRounded,
+  BoltRounded,
+  CalendarMonthRounded,
   DarkModeRounded,
+  ExploreRounded,
   FolderRounded,
   HistoryRounded,
   InboxRounded,
+  InsightsRounded,
   KeyboardRounded,
   LayersRounded,
   LightModeRounded,
   RefreshRounded,
   SearchRounded,
   SettingsRounded,
+  TimelineRounded,
   ViewKanbanRounded,
   ViewListRounded,
 } from '@mui/icons-material';
@@ -46,6 +51,7 @@ interface CommandPaletteProps {
   onOpenCreate: () => void;
   onOpenShortcuts: () => void;
   onOpenSettings: () => void;
+  onOpenTour: () => void;
 }
 
 interface PaletteItem {
@@ -72,6 +78,7 @@ export function CommandPalette({
   onOpenCreate,
   onOpenShortcuts,
   onOpenSettings,
+  onOpenTour,
 }: CommandPaletteProps) {
   const theme = useTheme();
   const [query, setQuery] = useState('');
@@ -90,7 +97,7 @@ export function CommandPalette({
       {
         id: 'act-create',
         section: 'Ações',
-        label: 'Criar nova tarefa',
+        label: 'Criar novo item / ticket',
         icon: <AddRounded color="primary" />,
         shortcut: 'C',
         onRun: onOpenCreate,
@@ -120,12 +127,44 @@ export function CommandPalette({
         onRun: () => onChangeView('list'),
       },
       {
+        id: 'view-roadmap',
+        section: 'Vistas',
+        label: 'Ir para Cronograma (Roadmap)',
+        icon: <TimelineRounded color="primary" />,
+        shortcut: 'G R',
+        onRun: () => onChangeView('roadmap'),
+      },
+      {
+        id: 'view-calendar',
+        section: 'Vistas',
+        label: 'Ir para Calendário de Entregas',
+        icon: <CalendarMonthRounded color="info" />,
+        shortcut: 'G C',
+        onRun: () => onChangeView('calendar'),
+      },
+      {
         id: 'view-sprints',
         section: 'Vistas',
-        label: 'Ir para Ciclos & Backlog',
+        label: 'Ir para Sprints & Backlog',
         icon: <RefreshRounded color="warning" />,
         shortcut: 'G S',
         onRun: () => onChangeView('sprints'),
+      },
+      {
+        id: 'view-reports',
+        section: 'Vistas',
+        label: 'Ir para Painéis & Relatórios Ágeis',
+        icon: <InsightsRounded color="success" />,
+        shortcut: 'G P',
+        onRun: () => onChangeView('reports'),
+      },
+      {
+        id: 'view-operations',
+        section: 'Vistas',
+        label: 'Ir para Automações, Releases, ITSM & Rovo IA',
+        icon: <BoltRounded color="primary" />,
+        shortcut: 'G A',
+        onRun: () => onChangeView('operations'),
       },
       {
         id: 'view-history',
@@ -134,6 +173,13 @@ export function CommandPalette({
         icon: <HistoryRounded color="info" />,
         shortcut: 'G H',
         onRun: () => onChangeView('history'),
+      },
+      {
+        id: 'act-tour',
+        section: 'Ajuda',
+        label: 'Abrir Tour Guiado da App',
+        icon: <ExploreRounded color="primary" />,
+        onRun: onOpenTour,
       },
       {
         id: 'act-theme',
@@ -145,7 +191,7 @@ export function CommandPalette({
       {
         id: 'act-settings',
         section: 'Preferências',
-        label: 'Abrir Definições, Temas & Conta',
+        label: 'Abrir Definições, Temas & Governação',
         icon: <SettingsRounded />,
         onRun: onOpenSettings,
       },
@@ -169,25 +215,28 @@ export function CommandPalette({
         section: 'Grupos',
         label: g.name,
         icon: <FolderRounded sx={{ color: g.color }} />,
-        onRun: () => onSelectScope({ type: 'group', id: g.id }),
+        onRun: () => onSelectScope({ type: 'group', groupId: g.id, id: g.id }),
       })),
       ...projects.map((p) => ({
         id: `proj-${p.id}`,
         section: 'Projetos',
         label: `${p.key} · ${p.name}`,
         icon: <Box sx={{ width: 12, height: 12, borderRadius: 0.75, bgcolor: p.color }} />,
-        onRun: () => onSelectScope({ type: 'project', id: p.id }),
+        onRun: () => onSelectScope({ type: 'project', projectId: p.id, id: p.id }),
       })),
     ];
 
     const matchingIssues: PaletteItem[] = issues
-      .filter((i) => !q || i.key.toLowerCase().includes(q) || i.title.toLowerCase().includes(q))
+      .filter((i) => {
+        const keyStr = (i.identifier || i.key || '').toLowerCase();
+        return !q || keyStr.includes(q) || i.title.toLowerCase().includes(q);
+      })
       .slice(0, 10)
       .map((i) => ({
         id: `iss-${i.id}`,
-        section: 'Tarefas',
+        section: 'Itens',
         label: i.title,
-        sublabel: i.key,
+        sublabel: i.identifier || i.key,
         icon: (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
             <PriorityIcon priority={i.priority} size={14} />
@@ -197,7 +246,7 @@ export function CommandPalette({
         onRun: () => onSelectIssue(i),
       }));
 
-    if (!q) return [...list.slice(0, 5), ...matchingIssues.slice(0, 5), ...list.slice(5)];
+    if (!q) return [...list.slice(0, 6), ...matchingIssues.slice(0, 5), ...list.slice(6)];
     const filteredActions = list.filter(
       (item) => item.label.toLowerCase().includes(q) || item.section.toLowerCase().includes(q)
     );

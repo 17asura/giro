@@ -1,22 +1,65 @@
 import type {
   Activity,
+  AutomationRule,
   BootstrapPayload,
+  IntakeForm,
   Issue,
+  KnowledgeArticle,
   Label,
   Project,
   ProjectAuditLog,
   ProjectGroup,
   ProjectRole,
+  ReleaseVersion,
   Sprint,
   User,
   UserPreferences,
 } from './types';
 
+const TOKEN_STORAGE_KEY = 'giro_session_token';
+let inMemoryToken: string | null = null;
+
+function getStoredToken(): string | null {
+  if (inMemoryToken) return inMemoryToken;
+  try {
+    const stored = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (stored) {
+      inMemoryToken = stored;
+      return stored;
+    }
+  } catch {
+    // ignore storage restriction in sandboxed iframes
+  }
+  return null;
+}
+
+function setStoredToken(token: string | null) {
+  inMemoryToken = token;
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage restriction in sandboxed iframes
+  }
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) || {}),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const res = await fetch(url, {
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers,
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Erro na comunicação com o servidor' }));
@@ -26,15 +69,37 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  me: () => request<{ user: User | null }>('/api/auth/me'),
+  me: async () => {
+    const res = await request<{ user: User | null }>('/api/auth/me');
+    if (!res.user) setStoredToken(null);
+    return res;
+  },
 
-  register: (data: { name: string; email: string; password: string; role?: string }) =>
-    request<{ user: User }>('/api/auth/register', { method: 'POST', body: JSON.stringify(data) }),
+  register: async (data: { name: string; email: string; password: string; role?: string }) => {
+    const res = await request<{ user: User; token?: string }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
 
-  login: (data: { email: string; password: string }) =>
-    request<{ user: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify(data) }),
+  login: async (data: { email: string; password: string }) => {
+    const res = await request<{ user: User; token?: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
 
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: async () => {
+    try {
+      return await request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setStoredToken(null);
+    }
+  },
 
   updatePreferences: (data: {
     name?: string;
@@ -64,6 +129,30 @@ export const api = {
 
   bootstrap: () => request<BootstrapPayload>('/api/bootstrap'),
 
+  // Rovo AI Intelligence
+  rovoAssist: (data: {
+    mode?: 'format_description' | 'risk_analysis' | 'status_update' | 'nl_to_jql' | 'custom';
+    action?: 'format_description' | 'analyze_risks' | 'status_update' | 'jql_translate' | 'auto_assign';
+    projectId?: string | null;
+    issueId?: string | null;
+    title?: string;
+    description?: string;
+    prompt?: string;
+  }) =>
+    request<{
+      source: string;
+      text: string;
+      result: string;
+      suggestedJql?: string;
+      recommendedAssignee?: { id: string; name: string; role: string } | null;
+      recommendedAssigneeId?: string | null;
+      recommendedLoadPoints?: number;
+      suggestedSubtasks?: string[];
+    }>('/api/rovo/assist', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
   // Hierarchical Groups
   createGroup: (data: {
     name: string;
@@ -86,13 +175,30 @@ export const api = {
     name: string;
     description?: string;
     color?: string;
+    template?: Project['template'];
+    managementStyle?: Project['managementStyle'];
     wipInProgress?: number;
     wipInReview?: number;
+    workflowConfig?: Project['workflowConfig'];
   }) => request<{ project: Project }>('/api/projects', { method: 'POST', body: JSON.stringify(data) }),
 
   updateProject: (
     id: string,
-    patch: Partial<Pick<Project, 'groupId' | 'name' | 'description' | 'color' | 'wipInProgress' | 'wipInReview'>>
+    patch: Partial<
+      Pick<
+        Project,
+        | 'groupId'
+        | 'name'
+        | 'description'
+        | 'color'
+        | 'template'
+        | 'managementStyle'
+        | 'wipInProgress'
+        | 'wipInReview'
+        | 'workflowConfig'
+        | 'integrations'
+      >
+    >
   ) => request<{ project: Project }>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 
   deleteProject: (id: string) =>
@@ -181,4 +287,97 @@ export const api = {
 
   createLabel: (name: string, color: string) =>
     request<{ label: Label }>('/api/labels', { method: 'POST', body: JSON.stringify({ name, color }) }),
+
+  // Releases / Versions
+  createRelease: (data: {
+    projectId: string;
+    name: string;
+    description?: string;
+    status?: ReleaseVersion['status'];
+    releaseDate?: string | null;
+  }) =>
+    request<{ release: ReleaseVersion; auditLog?: ProjectAuditLog }>('/api/releases', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateRelease: (id: string, patch: Partial<ReleaseVersion>) =>
+    request<{ release: ReleaseVersion; auditLog?: ProjectAuditLog }>(`/api/releases/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteRelease: (id: string) =>
+    request<{ deletedId: string; auditLog?: ProjectAuditLog }>(`/api/releases/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Automations
+  createAutomation: (data: {
+    projectId: string;
+    name: string;
+    trigger: AutomationRule['trigger'];
+    condition?: AutomationRule['condition'];
+    conditionText?: string;
+    action: AutomationRule['action'];
+    actionPayload?: string;
+  }) =>
+    request<{ automation: AutomationRule; auditLog?: ProjectAuditLog }>('/api/automations', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  toggleAutomation: (id: string, enabled: boolean) =>
+    request<{ automation: AutomationRule; auditLog?: ProjectAuditLog }>(`/api/automations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  deleteAutomation: (id: string) =>
+    request<{ deletedId: string; auditLog?: ProjectAuditLog }>(`/api/automations/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Intake Forms
+  createForm: (data: {
+    projectId: string;
+    title: string;
+    description?: string;
+    defaultType?: Issue['type'];
+    targetType?: Issue['type'];
+    defaultPriority?: Issue['priority'];
+    fields?: string[];
+  }) =>
+    request<{ form: IntakeForm; auditLog?: ProjectAuditLog }>('/api/forms', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  submitForm: (
+    formId: string,
+    data: { title: string; description: string; priority?: Issue['priority']; type?: Issue['type'] }
+  ) =>
+    request<BootstrapPayload & { issue: Issue }>(`/api/forms/${formId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  // Knowledge Base (ITSM / Confluence)
+  createKbArticle: (data: {
+    projectId: string;
+    title: string;
+    category: string;
+    content: string;
+    tags?: string[];
+    linkedIssueIds?: string[];
+  }) =>
+    request<{ article: KnowledgeArticle; auditLog?: ProjectAuditLog }>('/api/kb', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  deleteKbArticle: (id: string) =>
+    request<{ deletedId: string; auditLog?: ProjectAuditLog }>(`/api/kb/${id}`, {
+      method: 'DELETE',
+    }),
 };

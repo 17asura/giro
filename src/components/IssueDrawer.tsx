@@ -1,58 +1,57 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert,
+  Avatar,
   Box,
   Button,
   Checkbox,
   Chip,
+  CircularProgress,
   Divider,
   Drawer,
   FormControl,
   IconButton,
-  InputLabel,
   LinearProgress,
   MenuItem,
-  Paper,
   Select,
   Stack,
   TextField,
   Tooltip,
   Typography,
-  alpha,
-  useTheme,
 } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
 import {
   AddRounded,
-  ChatBubbleOutlineRounded,
-  CheckRounded,
+  AttachFileRounded,
+  AutoAwesomeRounded,
   CloseRounded,
   ContentCopyRounded,
   DeleteOutlineRounded,
-  FileCopyRounded,
   LinkRounded,
   SendRounded,
+  VerifiedUserRounded,
 } from '@mui/icons-material';
 import type {
-  Activity,
+  ApprovalStatus,
   Issue,
+  IssueAttachment,
+  IssueLink,
   IssuePriority,
   IssueStatus,
   IssueType,
   Label,
   Project,
+  ReleaseVersion,
   Sprint,
-  Subtask,
   User,
 } from '../types';
 import {
   ESTIMATE_OPTIONS,
-  PRIORITY_META,
-  PRIORITY_ORDER,
-  STATUS_META,
-  STATUS_ORDER,
-  TYPE_META,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  ISSUE_TYPES,
 } from '../types';
-import { UserAvatar, formatRelativePt } from './Icons';
+import { PriorityIcon, StatusIcon, TypeIcon } from './Icons';
+import { api } from '../api';
 
 interface IssueDrawerProps {
   issue: Issue | null;
@@ -61,15 +60,16 @@ interface IssueDrawerProps {
   users: User[];
   labels: Label[];
   sprints: Sprint[];
-  activities: Activity[];
-  currentUser: User;
-  confirmDelete: boolean;
+  releases: ReleaseVersion[];
   onClose: () => void;
-  onUpdateIssue: (id: string, patch: Partial<Issue>) => void;
-  onDeleteIssue: (id: string) => void;
-  onDuplicateIssue: (issue: Issue) => void;
-  onAddComment: (issueId: string, content: string) => Promise<void>;
-  onCreateLabel: (name: string, color: string) => Promise<Label>;
+  onUpdate: (id: string, patch: Partial<Issue>) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onDuplicate: (issue: Issue) => Promise<void>;
+  onAddSubtask: (issueId: string, title: string) => Promise<void>;
+  onToggleSubtask: (issueId: string, subtaskId: string) => Promise<void>;
+  onDeleteSubtask: (issueId: string, subtaskId: string) => Promise<void>;
+  onAddComment: (issueId: string, body: string) => Promise<void>;
+  notify: (msg: string) => void;
 }
 
 export function IssueDrawer({
@@ -79,117 +79,134 @@ export function IssueDrawer({
   users,
   labels,
   sprints,
-  activities,
-  currentUser,
-  confirmDelete,
+  releases,
   onClose,
-  onUpdateIssue,
-  onDeleteIssue,
-  onDuplicateIssue,
+  onUpdate,
+  onDelete,
+  onDuplicate,
+  onAddSubtask,
+  onToggleSubtask,
+  onDeleteSubtask,
   onAddComment,
-  onCreateLabel,
+  notify,
 }: IssueDrawerProps) {
   const theme = useTheme();
   const [titleDraft, setTitleDraft] = useState('');
   const [descDraft, setDescDraft] = useState('');
-  const [newSubtask, setNewSubtask] = useState('');
+  const [subtaskText, setSubtaskText] = useState('');
   const [commentText, setCommentText] = useState('');
-  const [copied, setCopied] = useState(false);
-  const [addingLabel, setAddingLabel] = useState(false);
-  const [newLabelName, setNewLabelName] = useState('');
-  const [confirmingDel, setConfirmingDel] = useState(false);
+  const [rovoBusy, setRovoBusy] = useState(false);
+
+  // Links & Attachments draft
+  const [linkType, setLinkType] = useState<IssueLink['type']>('blocks');
+  const [linkTargetKey, setLinkTargetKey] = useState('');
+  const [attachName, setAttachName] = useState('');
 
   useEffect(() => {
     if (issue) {
       setTitleDraft(issue.title);
-      setDescDraft(issue.description);
-      setConfirmingDel(false);
+      setDescDraft(issue.description || '');
     }
-  }, [issue?.id]);
+  }, [issue?.id, issue?.title, issue?.description]);
 
-  if (!issue) {
-    return <Drawer anchor="right" open={false} onClose={onClose} />;
-  }
+  if (!issue) return null;
 
-  const project = projects.find((p) => p.id === issue.projectId);
-  const projectSprints = sprints.filter((s) => s.projectId === issue.projectId);
-  const issueActivities = activities.filter((a) => a.issueId === issue.id);
-  const userMap = new Map(users.map((u) => [u.id, u]));
-  const issueMap = new Map(allIssues.map((i) => [i.id, i]));
+  const doneSubtasks = issue.subtasks.filter((s) => s.completed).length;
+  const subtaskProgress =
+    issue.subtasks.length > 0
+      ? Math.round((doneSubtasks / issue.subtasks.length) * 100)
+      : 0;
 
-  const blockers = issue.blockedBy
-    .map((id) => issueMap.get(id))
-    .filter((b): b is Issue => Boolean(b));
-  const openBlockers = blockers.filter((b) => b.status !== 'done' && b.status !== 'canceled');
-  const availableBlockers = allIssues.filter(
-    (i) => i.id !== issue.id && !issue.blockedBy.includes(i.id) && i.status !== 'done'
+  const availableEpics = allIssues.filter(
+    (i) => i.type === 'epic' && i.id !== issue.id
   );
 
-  const doneSubtasks = issue.subtasks.filter((s) => s.done).length;
-
-  function saveTitle() {
-    const trimmed = titleDraft.trim();
-    if (trimmed && trimmed !== issue!.title) {
-      onUpdateIssue(issue!.id, { title: trimmed });
-    } else {
-      setTitleDraft(issue!.title);
-    }
-  }
-
-  function saveDesc() {
-    if (descDraft !== issue!.description) {
-      onUpdateIssue(issue!.id, { description: descDraft });
-    }
-  }
-
-  function handleAddSubtask(e: React.FormEvent) {
-    e.preventDefault();
-    const title = newSubtask.trim();
-    if (!title) return;
-    const next: Subtask[] = [
-      ...issue!.subtasks,
-      { id: crypto.randomUUID(), title, done: false },
-    ];
-    onUpdateIssue(issue!.id, { subtasks: next });
-    setNewSubtask('');
-  }
-
-  function toggleSubtask(subId: string) {
-    const next = issue!.subtasks.map((s) => (s.id === subId ? { ...s, done: !s.done } : s));
-    onUpdateIssue(issue!.id, { subtasks: next });
-  }
-
-  function deleteSubtask(subId: string) {
-    const next = issue!.subtasks.filter((s) => s.id !== subId);
-    onUpdateIssue(issue!.id, { subtasks: next });
-  }
-
-  function toggleLabel(labelId: string) {
-    const exists = issue!.labels.includes(labelId);
+  const toggleLabel = (labelId: string) => {
+    const exists = issue.labelIds.includes(labelId);
     const next = exists
-      ? issue!.labels.filter((id) => id !== labelId)
-      : [...issue!.labels, labelId];
-    onUpdateIssue(issue!.id, { labels: next });
-  }
+      ? issue.labelIds.filter((id) => id !== labelId)
+      : [...issue.labelIds, labelId];
+    onUpdate(issue.id, { labelIds: next });
+  };
 
-  async function handleCreateInlineLabel(e: React.FormEvent) {
-    e.preventDefault();
-    const name = newLabelName.trim();
-    if (!name) return;
-    const colors = ['#651fff', '#00e676', '#ff9100', '#ff1774', '#00b0ff', '#d500f9'];
-    const color = colors[labels.length % colors.length];
-    const created = await onCreateLabel(name, color);
-    onUpdateIssue(issue!.id, { labels: [...issue!.labels, created.id] });
-    setNewLabelName('');
-    setAddingLabel(false);
-  }
+  const handleRovoFormat = async () => {
+    setRovoBusy(true);
+    try {
+      const res = await api.rovoAssist({
+        action: 'format_description',
+        issueId: issue.id,
+        title: titleDraft || issue.title,
+        description: descDraft,
+      });
+      setDescDraft(res.result);
+      await onUpdate(issue.id, { description: res.result });
+      notify('Descrição estruturada com Rovo IA');
+    } finally {
+      setRovoBusy(false);
+    }
+  };
 
-  async function submitComment() {
-    const content = commentText.trim();
-    if (!content) return;
-    setCommentText('');
-    await onAddComment(issue!.id, content);
-  }
+  const handleRovoAutoAssign = async () => {
+    setRovoBusy(true);
+    try {
+      const res = await api.rovoAssist({
+        action: 'auto_assign',
+        projectId: issue.projectId,
+        issueId: issue.id,
+      });
+      if (res.recommendedAssigneeId) {
+        await onUpdate(issue.id, { assigneeId: res.recommendedAssigneeId });
+      }
+      notify(res.result);
+    } finally {
+      setRovoBusy(false);
+    }
+  };
+
+  const handleAddLink = async () => {
+    if (!linkTargetKey.trim()) return;
+    const targetIssue = allIssues.find(
+      (i) => i.identifier.toLowerCase() === linkTargetKey.trim().toLowerCase()
+    );
+    const newLink: IssueLink = {
+      id: `lnk-${Date.now()}`,
+      type: linkType,
+      targetIssueId: targetIssue?.id || linkTargetKey.trim(),
+      targetIdentifier: targetIssue?.identifier || linkTargetKey.trim().toUpperCase(),
+      targetTitle: targetIssue?.title || 'Item externo',
+    };
+    const nextLinks = [...(issue.links || []), newLink];
+    const patch: Partial<Issue> = { links: nextLinks };
+    if (linkType === 'is_blocked_by') {
+      patch.blockedBy = newLink.targetIdentifier;
+    }
+    await onUpdate(issue.id, patch);
+    setLinkTargetKey('');
+  };
+
+  const handleRemoveLink = async (linkId: string) => {
+    const nextLinks = (issue.links || []).filter((l) => l.id !== linkId);
+    await onUpdate(issue.id, { links: nextLinks, blockedBy: null });
+  };
+
+  const handleAddAttachment = async () => {
+    if (!attachName.trim()) return;
+    const newAtt: IssueAttachment = {
+      id: `att-${Date.now()}`,
+      name: attachName.trim(),
+      sizeLabel: '1.2 MB',
+      url: '#',
+      uploadedAt: new Date().toISOString(),
+    };
+    const nextAtt = [...(issue.attachments || []), newAtt];
+    await onUpdate(issue.id, { attachments: nextAtt });
+    setAttachName('');
+  };
+
+  const handleRemoveAttachment = async (attId: string) => {
+    const nextAtt = (issue.attachments || []).filter((a) => a.id !== attId);
+    await onUpdate(issue.id, { attachments: nextAtt });
+  };
 
   return (
     <Drawer
@@ -199,488 +216,814 @@ export function IssueDrawer({
       slotProps={{
         paper: {
           sx: {
-            width: { xs: '100%', sm: 620 },
+            width: { xs: '100%', sm: 590 },
             bgcolor: 'background.paper',
+            backgroundImage: 'none',
             display: 'flex',
             flexDirection: 'column',
           },
         },
       }}
     >
-      <Box
-        sx={{
+      {/* Top Bar */}
+      <Stack
+        direction="row"
+        sx={{ alignItems: "center", justifyContent: "space-between",
           px: 2.5,
           py: 1.5,
-          borderBottom: 1,
-          borderColor: 'divider',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          borderBottom: `1px solid ${theme.palette.divider}`,
         }}
       >
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-          {project && (
-            <Box sx={{ width: 10, height: 10, borderRadius: 0.75, bgcolor: project.color }} />
-          )}
-          <Typography variant="subtitle2" className="font-mono" sx={{ fontWeight: 700 }}>
-            {issue.key}
-          </Typography>
-          <Tooltip title="Copiar chave">
-            <IconButton
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <TypeIcon type={issue.type} size={15} />
+          <Chip
+            label={issue.identifier}
+            size="small"
+            onClick={() => {
+              navigator.clipboard?.writeText(issue.identifier);
+              notify(`ID ${issue.identifier} copiado`);
+            }}
+            sx={{
+              fontFamily: '"JetBrains Mono", monospace',
+              fontWeight: 700,
+              fontSize: '0.73rem',
+              bgcolor: alpha(theme.palette.primary.main, 0.14),
+              color: 'primary.main',
+            }}
+          />
+          {issue.approvalStatus && issue.approvalStatus !== 'none' && (
+            <Chip
+              icon={<VerifiedUserRounded sx={{ fontSize: '13px !important' }} />}
+              label={
+                issue.approvalStatus === 'approved'
+                  ? 'Aprovado'
+                  : issue.approvalStatus === 'rejected'
+                  ? 'Rejeitado'
+                  : 'Aprovação Pendente'
+              }
               size="small"
-              onClick={() => {
-                navigator.clipboard?.writeText(issue.key);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              }}
-            >
-              {copied ? <CheckRounded fontSize="small" color="success" /> : <ContentCopyRounded sx={{ fontSize: 16 }} />}
-            </IconButton>
-          </Tooltip>
-          <Typography variant="caption" color="text.secondary" sx={{ display: { xs: 'none', sm: 'inline' } }}>
-            Atualizada {formatRelativePt(issue.updatedAt)}
-          </Typography>
+              color={
+                issue.approvalStatus === 'approved'
+                  ? 'success'
+                  : issue.approvalStatus === 'rejected'
+                  ? 'error'
+                  : 'warning'
+              }
+              sx={{ height: 21, fontSize: '0.66rem', fontWeight: 700 }}
+            />
+          )}
         </Stack>
 
-        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-          <Tooltip title="Duplicar tarefa">
-            <IconButton size="small" onClick={() => onDuplicateIssue(issue)}>
-              <FileCopyRounded sx={{ fontSize: 18 }} />
+        <Stack direction="row" spacing={0.5}>
+          <Tooltip title="Atribuir automaticamente pela carga da equipa (Rovo IA)">
+            <IconButton size="small" onClick={handleRovoAutoAssign} disabled={rovoBusy}>
+              <AutoAwesomeRounded fontSize="small" color="primary" />
             </IconButton>
           </Tooltip>
-          {confirmDelete && !confirmingDel ? (
-            <Tooltip title="Eliminar tarefa">
-              <IconButton size="small" color="error" onClick={() => setConfirmingDel(true)}>
-                <DeleteOutlineRounded fontSize="small" />
-              </IconButton>
-            </Tooltip>
-          ) : (
-            <Button
+          <Tooltip title="Duplicar item">
+            <IconButton size="small" onClick={() => onDuplicate(issue)}>
+              <ContentCopyRounded fontSize="small" />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Eliminar item">
+            <IconButton
               size="small"
               color="error"
-              variant="contained"
               onClick={() => {
-                onDeleteIssue(issue.id);
+                onDelete(issue.id);
                 onClose();
               }}
             >
-              {confirmingDel ? 'Confirmar' : 'Eliminar'}
-            </Button>
-          )}
+              <DeleteOutlineRounded fontSize="small" />
+            </IconButton>
+          </Tooltip>
           <Tooltip title="Fechar (Esc)">
             <IconButton size="small" onClick={onClose}>
               <CloseRounded fontSize="small" />
             </IconButton>
           </Tooltip>
         </Stack>
-      </Box>
+      </Stack>
 
-      <Box sx={{ flex: 1, overflowY: 'auto', p: 3 }}>
-        <Stack spacing={3}>
-          {openBlockers.length > 0 && (
-            <Alert severity="error" variant="outlined" sx={{ borderRadius: 2.5 }}>
-              <Typography variant="caption" sx={{ fontWeight: 700, display: 'block' }}>
-                Tarefa bloqueada
-              </Typography>
-              <Typography variant="caption">
-                Aguarda conclusão de: {openBlockers.map((b) => `${b.key} (${b.title})`).join(', ')}
-              </Typography>
-            </Alert>
-          )}
-
+      {/* Main Content */}
+      <Box sx={{ flex: 1, overflowY: 'auto', p: 2.5 }}>
+        <Stack spacing={2.25}>
+          {/* Editable Title */}
           <TextField
             fullWidth
+            multiline
             variant="standard"
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={saveTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
+            onBlur={() => {
+              if (titleDraft.trim() && titleDraft !== issue.title) {
+                onUpdate(issue.id, { title: titleDraft.trim() });
+              }
             }}
             slotProps={{
               input: {
                 disableUnderline: true,
-                sx: { fontSize: 20, fontWeight: 700 },
+                sx: {
+                  fontSize: '1.15rem',
+                  fontWeight: 700,
+                  letterSpacing: '-0.02em',
+                  lineHeight: 1.35,
+                },
               },
             }}
           />
 
-          <Paper
-            variant="outlined"
+          {/* Description + Rovo AI Bar */}
+          <Box>
+            <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 0.6 }}>
+              <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', textTransform: 'uppercase' }}>
+                Descrição & Critérios de Aceitação
+              </Typography>
+              <Button
+                size="small"
+                variant="text"
+                startIcon={rovoBusy ? <CircularProgress size={12} /> : <AutoAwesomeRounded fontSize="small" />}
+                onClick={handleRovoFormat}
+                disabled={rovoBusy}
+                sx={{ fontSize: '0.72rem', py: 0.2 }}
+              >
+                Formatar com Rovo IA
+              </Button>
+            </Stack>
+            <TextField
+              fullWidth
+              multiline
+              minRows={3}
+              placeholder="Adicionar descrição detalhada, contexto técnico ou critérios de aceitação..."
+              value={descDraft}
+              onChange={(e) => setDescDraft(e.target.value)}
+              onBlur={() => {
+                if (descDraft !== issue.description) {
+                  onUpdate(issue.id, { description: descDraft });
+                }
+              }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  fontSize: '0.84rem',
+                  lineHeight: 1.55,
+                  bgcolor: alpha(theme.palette.text.primary, 0.02),
+                },
+              }}
+            />
+          </Box>
+
+          {/* Properties Grid (Jira Complete Hierarchy & Fields) */}
+          <Box
             sx={{
-              p: 2,
-              borderRadius: 3,
-              bgcolor: alpha(theme.palette.action.hover, 0.25),
+              p: 1.75,
+              borderRadius: 2.5,
+              bgcolor: alpha(theme.palette.text.primary, 0.02),
+              border: `1px solid ${theme.palette.divider}`,
               display: 'grid',
-              gridTemplateColumns: { xs: '1fr 1fr', sm: '1fr 1fr 1fr' },
-              gap: 1.75,
+              gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
+              gap: 1.4,
             }}
           >
+            {/* Status */}
             <FormControl size="small" fullWidth>
-              <InputLabel>Estado</InputLabel>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Estado (Workflow)
+              </Typography>
               <Select
-                label="Estado"
                 value={issue.status}
-                onChange={(e) => onUpdateIssue(issue.id, { status: e.target.value as IssueStatus })}
+                onChange={(e) => onUpdate(issue.id, { status: e.target.value as IssueStatus })}
+                sx={{ fontSize: '0.8rem' }}
               >
-                {STATUS_ORDER.map((st) => (
-                  <MenuItem key={st} value={st}>
-                    {STATUS_META[st].label}
+                {ISSUE_STATUSES.map((s) => (
+                  <MenuItem key={s.value} value={s.value} sx={{ gap: 1, fontSize: '0.8rem' }}>
+                    <StatusIcon status={s.value} size={14} />
+                    {s.label}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
 
+            {/* Priority */}
             <FormControl size="small" fullWidth>
-              <InputLabel>Prioridade</InputLabel>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Prioridade
+              </Typography>
               <Select
-                label="Prioridade"
                 value={issue.priority}
-                onChange={(e) =>
-                  onUpdateIssue(issue.id, { priority: e.target.value as IssuePriority })
-                }
+                onChange={(e) => onUpdate(issue.id, { priority: e.target.value as IssuePriority })}
+                sx={{ fontSize: '0.8rem' }}
               >
-                {PRIORITY_ORDER.map((pr) => (
-                  <MenuItem key={pr} value={pr}>
-                    {PRIORITY_META[pr].label}
+                {ISSUE_PRIORITIES.map((p) => (
+                  <MenuItem key={p.value} value={p.value} sx={{ gap: 1, fontSize: '0.8rem' }}>
+                    <PriorityIcon priority={p.value} size={14} />
+                    {p.label}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
 
+            {/* Type */}
             <FormControl size="small" fullWidth>
-              <InputLabel>Tipo</InputLabel>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Tipo de Item
+              </Typography>
               <Select
-                label="Tipo"
                 value={issue.type}
-                onChange={(e) => onUpdateIssue(issue.id, { type: e.target.value as IssueType })}
+                onChange={(e) => onUpdate(issue.id, { type: e.target.value as IssueType })}
+                sx={{ fontSize: '0.8rem' }}
               >
-                {Object.entries(TYPE_META).map(([k, v]) => (
-                  <MenuItem key={k} value={k}>
-                    {v.label}
+                {ISSUE_TYPES.map((t) => (
+                  <MenuItem key={t.value} value={t.value} sx={{ gap: 1, fontSize: '0.8rem' }}>
+                    <TypeIcon type={t.value} size={14} />
+                    {t.label}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
 
+            {/* Epic Parent */}
             <FormControl size="small" fullWidth>
-              <InputLabel>Responsável</InputLabel>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Épico Associado (Hierarquia)
+              </Typography>
               <Select
-                label="Responsável"
-                value={issue.assigneeId || ''}
+                value={issue.epicId || 'none'}
                 onChange={(e) =>
-                  onUpdateIssue(issue.id, { assigneeId: e.target.value || null })
+                  onUpdate(issue.id, {
+                    epicId: e.target.value === 'none' ? null : e.target.value,
+                  })
                 }
+                sx={{ fontSize: '0.8rem' }}
               >
-                <MenuItem value="">Sem responsável</MenuItem>
+                <MenuItem value="none">Sem Épico</MenuItem>
+                {availableEpics.map((ep) => (
+                  <MenuItem key={ep.id} value={ep.id} sx={{ fontSize: '0.8rem' }}>
+                    {ep.identifier} · {ep.title}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            {/* Assignee */}
+            <FormControl size="small" fullWidth>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Responsável
+              </Typography>
+              <Select
+                value={issue.assigneeId || 'unassigned'}
+                onChange={(e) =>
+                  onUpdate(issue.id, {
+                    assigneeId: e.target.value === 'unassigned' ? null : e.target.value,
+                  })
+                }
+                sx={{ fontSize: '0.8rem' }}
+              >
+                <MenuItem value="unassigned">Sem responsável</MenuItem>
                 {users.map((u) => (
-                  <MenuItem key={u.id} value={u.id}>
+                  <MenuItem key={u.id} value={u.id} sx={{ gap: 1, fontSize: '0.8rem' }}>
+                    <Avatar sx={{ width: 18, height: 18, fontSize: '0.6rem', bgcolor: u.color }}>
+                      {u.initials}
+                    </Avatar>
                     {u.name}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
 
+            {/* Project */}
             <FormControl size="small" fullWidth>
-              <InputLabel>Ciclo</InputLabel>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Espaço / Projeto
+              </Typography>
               <Select
-                label="Ciclo"
-                value={issue.sprintId || ''}
-                onChange={(e) =>
-                  onUpdateIssue(issue.id, { sprintId: e.target.value || null })
-                }
+                value={issue.projectId}
+                onChange={(e) => onUpdate(issue.id, { projectId: e.target.value })}
+                sx={{ fontSize: '0.8rem' }}
               >
-                <MenuItem value="">Backlog</MenuItem>
-                {projectSprints.map((s) => (
-                  <MenuItem key={s.id} value={s.id}>
+                {projects.map((p) => (
+                  <MenuItem key={p.id} value={p.id} sx={{ fontSize: '0.8rem' }}>
+                    {p.name} ({p.key})
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            {/* Sprint */}
+            <FormControl size="small" fullWidth>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Sprint / Ciclo
+              </Typography>
+              <Select
+                value={issue.sprintId || 'none'}
+                onChange={(e) =>
+                  onUpdate(issue.id, {
+                    sprintId: e.target.value === 'none' ? null : e.target.value,
+                  })
+                }
+                sx={{ fontSize: '0.8rem' }}
+              >
+                <MenuItem value="none">Backlog (Sem Sprint)</MenuItem>
+                {sprints.map((s) => (
+                  <MenuItem key={s.id} value={s.id} sx={{ fontSize: '0.8rem' }}>
                     {s.name}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
 
+            {/* Release / Fix Version */}
             <FormControl size="small" fullWidth>
-              <InputLabel>Pontos</InputLabel>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Versão / Release
+              </Typography>
               <Select
-                label="Pontos"
-                value={issue.estimate ?? ''}
+                value={issue.releaseId || 'none'}
                 onChange={(e) =>
-                  onUpdateIssue(issue.id, {
-                    estimate: e.target.value ? Number(e.target.value) : null,
+                  onUpdate(issue.id, {
+                    releaseId: e.target.value === 'none' ? null : e.target.value,
                   })
                 }
+                sx={{ fontSize: '0.8rem' }}
               >
-                <MenuItem value="">—</MenuItem>
+                <MenuItem value="none">Sem Versão</MenuItem>
+                {releases.map((r) => (
+                  <MenuItem key={r.id} value={r.id} sx={{ fontSize: '0.8rem' }}>
+                    {r.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            {/* Story Points Estimate */}
+            <FormControl size="small" fullWidth>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Estimativa (Story Points)
+              </Typography>
+              <Select
+                value={issue.estimate ?? 'none'}
+                onChange={(e) =>
+                  onUpdate(issue.id, {
+                    estimate: e.target.value === 'none' ? null : Number(e.target.value),
+                  })
+                }
+                sx={{ fontSize: '0.8rem' }}
+              >
+                <MenuItem value="none">Não estimado</MenuItem>
                 {ESTIMATE_OPTIONS.map((pt) => (
-                  <MenuItem key={pt} value={pt}>
+                  <MenuItem key={pt} value={pt} sx={{ fontSize: '0.8rem' }}>
                     {pt} pontos
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
 
-            <TextField
-              size="small"
-              fullWidth
-              type="date"
-              label="Prazo"
-              slotProps={{ inputLabel: { shrink: true } }}
-              value={issue.dueDate || ''}
-              onChange={(e) =>
-                onUpdateIssue(issue.id, { dueDate: e.target.value || null })
-              }
-            />
-          </Paper>
-
-          <Box>
-            <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                Etiquetas
-              </Typography>
-              <Button size="small" startIcon={<AddRounded />} onClick={() => setAddingLabel((v) => !v)}>
-                Nova etiqueta
-              </Button>
+            {/* Time Tracking (Hours) */}
+            <Stack direction="row" spacing={1}>
+              <Box sx={{ flex: 1 }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4, display: 'block' }}>
+                  Horas Registadas
+                </Typography>
+                <TextField
+                  size="small"
+                  type="number"
+                  value={issue.timeSpentHours ?? 0}
+                  onChange={(e) =>
+                    onUpdate(issue.id, { timeSpentHours: Math.max(0, Number(e.target.value)) })
+                  }
+                  sx={{ '& .MuiInputBase-input': { fontSize: '0.8rem' } }}
+                />
+              </Box>
+              <Box sx={{ flex: 1 }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4, display: 'block' }}>
+                  Horas Estimadas
+                </Typography>
+                <TextField
+                  size="small"
+                  type="number"
+                  value={issue.timeEstimateHours ?? 0}
+                  onChange={(e) =>
+                    onUpdate(issue.id, { timeEstimateHours: Math.max(0, Number(e.target.value)) })
+                  }
+                  sx={{ '& .MuiInputBase-input': { fontSize: '0.8rem' } }}
+                />
+              </Box>
             </Stack>
-            <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75 }}>
-              {labels.map((lbl) => {
-                const active = issue.labels.includes(lbl.id);
+
+            {/* Start Date */}
+            <FormControl size="small" fullWidth>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Data de Início (Cronograma)
+              </Typography>
+              <TextField
+                size="small"
+                type="date"
+                value={issue.startDate || ''}
+                onChange={(e) =>
+                  onUpdate(issue.id, { startDate: e.target.value || null })
+                }
+                sx={{ '& .MuiInputBase-input': { fontSize: '0.8rem' } }}
+              />
+            </FormControl>
+
+            {/* Due Date */}
+            <FormControl size="small" fullWidth>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Data Limite (Prazo)
+              </Typography>
+              <TextField
+                size="small"
+                type="date"
+                value={issue.dueDate || ''}
+                onChange={(e) =>
+                  onUpdate(issue.id, { dueDate: e.target.value || null })
+                }
+                sx={{ '& .MuiInputBase-input': { fontSize: '0.8rem' } }}
+              />
+            </FormControl>
+
+            {/* Workflow Approval */}
+            <FormControl size="small" fullWidth>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4 }}>
+                Aprovação de Workflow
+              </Typography>
+              <Select
+                value={issue.approvalStatus || 'none'}
+                onChange={(e) =>
+                  onUpdate(issue.id, { approvalStatus: e.target.value as ApprovalStatus })
+                }
+                sx={{ fontSize: '0.8rem' }}
+              >
+                <MenuItem value="none">Não requer aprovação</MenuItem>
+                <MenuItem value="pending">Aguarda aprovação</MenuItem>
+                <MenuItem value="approved">Aprovado</MenuItem>
+                <MenuItem value="rejected">Rejeitado</MenuItem>
+              </Select>
+            </FormControl>
+
+            {/* Component & Environment */}
+            <Stack direction="row" spacing={1}>
+              <Box sx={{ flex: 1 }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4, display: 'block' }}>
+                  Componente
+                </Typography>
+                <TextField
+                  size="small"
+                  placeholder="Ex: Core API"
+                  value={issue.component || ''}
+                  onChange={(e) => onUpdate(issue.id, { component: e.target.value || null })}
+                  sx={{ '& .MuiInputBase-input': { fontSize: '0.8rem' } }}
+                />
+              </Box>
+              <Box sx={{ flex: 1 }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, mb: 0.4, display: 'block' }}>
+                  Ambiente
+                </Typography>
+                <TextField
+                  size="small"
+                  placeholder="Ex: Produção"
+                  value={issue.environment || ''}
+                  onChange={(e) => onUpdate(issue.id, { environment: e.target.value || null })}
+                  sx={{ '& .MuiInputBase-input': { fontSize: '0.8rem' } }}
+                />
+              </Box>
+            </Stack>
+          </Box>
+
+          {/* Labels Multi-Select */}
+          <Box>
+            <Typography
+              variant="caption"
+              sx={{ color: 'text.secondary', fontWeight: 700, display: 'block', mb: 0.75 }}
+            >
+              ETIQUETAS
+            </Typography>
+            <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.75 }}>
+              {labels.map((l) => {
+                const active = issue.labelIds.includes(l.id);
                 return (
                   <Chip
-                    key={lbl.id}
+                    key={l.id}
+                    label={l.name}
                     size="small"
-                    label={lbl.name}
-                    onClick={() => toggleLabel(lbl.id)}
+                    clickable
+                    onClick={() => toggleLabel(l.id)}
                     sx={{
-                      cursor: 'pointer',
-                      bgcolor: active ? lbl.color : alpha(lbl.color, 0.14),
-                      color: active ? '#fff' : lbl.color,
-                      border: `1px solid ${alpha(lbl.color, 0.4)}`,
+                      height: 24,
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      bgcolor: active ? alpha(l.color, 0.2) : 'transparent',
+                      color: active ? l.color : 'text.secondary',
+                      border: `1px solid ${active ? l.color : theme.palette.divider}`,
                     }}
                   />
                 );
               })}
             </Stack>
-            {addingLabel && (
-              <Box component="form" onSubmit={handleCreateInlineLabel} sx={{ display: 'flex', gap: 1, mt: 1.25 }}>
-                <TextField
-                  autoFocus
-                  size="small"
-                  fullWidth
-                  value={newLabelName}
-                  onChange={(e) => setNewLabelName(e.target.value)}
-                  placeholder="Nome da etiqueta..."
-                />
-                <Button type="submit" variant="contained" size="small">
-                  Adicionar
-                </Button>
-              </Box>
-            )}
           </Box>
 
-          <TextField
-            fullWidth
-            multiline
-            minRows={3}
-            label="Descrição"
-            value={descDraft}
-            onChange={(e) => setDescDraft(e.target.value)}
-            onBlur={saveDesc}
-            placeholder="Contexto, critérios de aceitação ou notas rápidas..."
-          />
+          <Divider />
 
+          {/* Issue Links & Dependencies */}
           <Box>
-            <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                Subtarefas ({doneSubtasks}/{issue.subtasks.length})
+            <Stack direction="row" spacing={0.8} sx={{ alignItems: "center", mb: 1 }}>
+              <LinkRounded fontSize="small" color="primary" />
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700 }}>
+                LIGAÇÕES ENTRE ITENS & DEPENDÊNCIAS ({(issue.links || []).length})
+              </Typography>
+            </Stack>
+
+            <Stack spacing={0.6} sx={{ mb: 1.2 }}>
+              {(issue.links || []).map((lnk) => (
+                <Stack
+                  key={lnk.id}
+                  direction="row"
+                  sx={{ justifyContent: "space-between", alignItems: "center",
+                    px: 1.2,
+                    py: 0.6,
+                    borderRadius: 1.5,
+                    bgcolor: alpha(theme.palette.text.primary, 0.03),
+                  }}
+                >
+                  <Typography sx={{ fontSize: '0.77rem', fontWeight: 600 }}>
+                    <Chip
+                      label={
+                        lnk.type === 'blocks'
+                          ? 'Bloqueia'
+                          : lnk.type === 'is_blocked_by'
+                          ? 'Bloqueado por'
+                          : lnk.type === 'duplicates'
+                          ? 'Duplica'
+                          : 'Relacionado com'
+                      }
+                      size="small"
+                      sx={{ height: 18, fontSize: '0.62rem', mr: 1 }}
+                    />
+                    <strong>{lnk.targetIdentifier}</strong> · {lnk.targetTitle}
+                  </Typography>
+                  <IconButton size="small" onClick={() => handleRemoveLink(lnk.id)}>
+                    <CloseRounded sx={{ fontSize: 14 }} />
+                  </IconButton>
+                </Stack>
+              ))}
+            </Stack>
+
+            <Stack direction="row" spacing={1}>
+              <Select
+                size="small"
+                value={linkType}
+                onChange={(e) => setLinkType(e.target.value as IssueLink['type'])}
+                sx={{ fontSize: '0.76rem', minWidth: 140 }}
+              >
+                <MenuItem value="blocks">Bloqueia</MenuItem>
+                <MenuItem value="is_blocked_by">Bloqueado por</MenuItem>
+                <MenuItem value="relates_to">Relacionado com</MenuItem>
+                <MenuItem value="duplicates">Duplica</MenuItem>
+              </Select>
+              <TextField
+                size="small"
+                fullWidth
+                placeholder="Chave do item (ex: ENG-101)"
+                value={linkTargetKey}
+                onChange={(e) => setLinkTargetKey(e.target.value)}
+              />
+              <Button variant="outlined" size="small" onClick={handleAddLink}>
+                Ligar
+              </Button>
+            </Stack>
+          </Box>
+
+          <Divider />
+
+          {/* Subtasks Checklist */}
+          <Box>
+            <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 1 }}>
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700 }}>
+                SUBTAREFAS ({doneSubtasks}/{issue.subtasks.length})
               </Typography>
               {issue.subtasks.length > 0 && (
-                <LinearProgress
-                  variant="determinate"
-                  value={Math.round((doneSubtasks / issue.subtasks.length) * 100)}
-                  sx={{ width: 120, height: 6, borderRadius: 3 }}
-                />
+                <Typography
+                  variant="caption"
+                  sx={{ fontFamily: '"JetBrains Mono", monospace', color: 'primary.main', fontWeight: 700 }}
+                >
+                  {subtaskProgress}%
+                </Typography>
               )}
             </Stack>
 
-            <Stack spacing={0.5} sx={{ mb: 1 }}>
+            {issue.subtasks.length > 0 && (
+              <LinearProgress
+                variant="determinate"
+                value={subtaskProgress}
+                sx={{ mb: 1.5, height: 5, borderRadius: 3 }}
+              />
+            )}
+
+            <Stack spacing={0.5} sx={{ mb: 1.5 }}>
               {issue.subtasks.map((st) => (
-                <Box
+                <Stack
                   key={st.id}
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 0.75,
+                  direction="row"
+                  spacing={1}
+                  sx={{ alignItems: "center",
                     px: 1,
-                    py: 0.25,
+                    py: 0.4,
                     borderRadius: 1.5,
-                    '&:hover': { bgcolor: 'action.hover' },
+                    '&:hover': { bgcolor: alpha(theme.palette.text.primary, 0.03) },
                   }}
                 >
                   <Checkbox
                     size="small"
-                    checked={st.done}
-                    onChange={() => toggleSubtask(st.id)}
-                    sx={{ p: 0.5 }}
+                    checked={st.completed}
+                    onChange={() => onToggleSubtask(issue.id, st.id)}
+                    sx={{ p: 0.4 }}
                   />
                   <Typography
                     variant="body2"
                     sx={{
                       flex: 1,
-                      fontSize: 13,
-                      textDecoration: st.done ? 'line-through' : 'none',
-                      color: st.done ? 'text.disabled' : 'text.primary',
+                      fontSize: '0.81rem',
+                      textDecoration: st.completed ? 'line-through' : 'none',
+                      color: st.completed ? 'text.secondary' : 'text.primary',
                     }}
                   >
                     {st.title}
                   </Typography>
-                  <IconButton size="small" onClick={() => deleteSubtask(st.id)}>
-                    <CloseRounded sx={{ fontSize: 15 }} />
+                  <IconButton
+                    size="small"
+                    onClick={() => onDeleteSubtask(issue.id, st.id)}
+                    sx={{ opacity: 0.6 }}
+                  >
+                    <CloseRounded sx={{ fontSize: 14 }} />
                   </IconButton>
-                </Box>
+                </Stack>
               ))}
             </Stack>
 
-            <Box component="form" onSubmit={handleAddSubtask}>
+            <Stack direction="row" spacing={1}>
               <TextField
                 fullWidth
                 size="small"
-                value={newSubtask}
-                onChange={(e) => setNewSubtask(e.target.value)}
-                placeholder="+ Adicionar subtarefa e premir Enter..."
+                placeholder="Adicionar subtarefa..."
+                value={subtaskText}
+                onChange={(e) => setSubtaskText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && subtaskText.trim()) {
+                    onAddSubtask(issue.id, subtaskText.trim());
+                    setSubtaskText('');
+                  }
+                }}
               />
-            </Box>
-          </Box>
-
-          <Box>
-            <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 1 }}>
-              <LinkRounded fontSize="small" color="action" />
-              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                Bloqueada por ({blockers.length})
-              </Typography>
-            </Stack>
-            {blockers.length > 0 && (
-              <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75, mb: 1 }}>
-                {blockers.map((b) => (
-                  <Chip
-                    key={b.id}
-                    size="small"
-                    label={`${b.key} · ${b.title}`}
-                    onDelete={() =>
-                      onUpdateIssue(issue.id, {
-                        blockedBy: issue.blockedBy.filter((id) => id !== b.id),
-                      })
-                    }
-                  />
-                ))}
-              </Stack>
-            )}
-            <FormControl fullWidth size="small">
-              <Select
-                displayEmpty
-                value=""
-                onChange={(e) => {
-                  if (e.target.value) {
-                    onUpdateIssue(issue.id, {
-                      blockedBy: [...issue.blockedBy, e.target.value],
-                    });
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<AddRounded />}
+                onClick={() => {
+                  if (subtaskText.trim()) {
+                    onAddSubtask(issue.id, subtaskText.trim());
+                    setSubtaskText('');
                   }
                 }}
               >
-                <MenuItem value="">+ Associar tarefa bloqueadora...</MenuItem>
-                {availableBlockers.map((b) => (
-                  <MenuItem key={b.id} value={b.id}>
-                    {b.key} · {b.title}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+                Adicionar
+              </Button>
+            </Stack>
           </Box>
 
           <Divider />
 
+          {/* Attachments Section */}
           <Box>
-            <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 1.5 }}>
-              <ChatBubbleOutlineRounded fontSize="small" color="action" />
-              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                Atividade &amp; Comentários ({issueActivities.length})
+            <Stack direction="row" spacing={0.8} sx={{ alignItems: "center", mb: 1 }}>
+              <AttachFileRounded fontSize="small" color="primary" />
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700 }}>
+                ANEXOS & FICHEIROS ({(issue.attachments || []).length})
               </Typography>
             </Stack>
 
-            <Stack spacing={1.25} sx={{ mb: 2 }}>
-              {issueActivities.map((act) => {
-                const author = userMap.get(act.userId);
-                if (act.kind === 'system') {
-                  return (
-                    <Stack key={act.id} direction="row" spacing={1} sx={{ alignItems: 'center', px: 1 }}>
-                      <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'primary.main' }} />
-                      <Typography variant="caption" sx={{ fontWeight: 700 }}>
-                        {author?.name || 'Sistema'}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-                        {act.content}
-                      </Typography>
-                      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10.5 }}>
-                        {formatRelativePt(act.createdAt)}
-                      </Typography>
-                    </Stack>
-                  );
-                }
+            <Stack spacing={0.6} sx={{ mb: 1.2 }}>
+              {(issue.attachments || []).map((att) => (
+                <Stack
+                  key={att.id}
+                  direction="row"
+                  sx={{ justifyContent: "space-between", alignItems: "center",
+                    px: 1.2,
+                    py: 0.5,
+                    borderRadius: 1.5,
+                    bgcolor: alpha(theme.palette.text.primary, 0.03),
+                  }}
+                >
+                  <Typography sx={{ fontSize: '0.76rem', fontWeight: 600 }}>
+                    {att.name}{' '}
+                    <Typography component="span" variant="caption" sx={{ color: 'text.secondary' }}>
+                      ({att.sizeLabel})
+                    </Typography>
+                  </Typography>
+                  <IconButton size="small" onClick={() => handleRemoveAttachment(att.id)}>
+                    <CloseRounded sx={{ fontSize: 14 }} />
+                  </IconButton>
+                </Stack>
+              ))}
+            </Stack>
 
+            <Stack direction="row" spacing={1}>
+              <TextField
+                size="small"
+                fullWidth
+                placeholder="Nome do ficheiro ou link (ex: arquitetura-v2.pdf)"
+                value={attachName}
+                onChange={(e) => setAttachName(e.target.value)}
+              />
+              <Button variant="outlined" size="small" onClick={handleAddAttachment}>
+                Anexar
+              </Button>
+            </Stack>
+          </Box>
+
+          <Divider />
+
+          {/* Comments & Mentions Section */}
+          <Box>
+            <Typography
+              variant="caption"
+              sx={{ color: 'text.secondary', fontWeight: 700, display: 'block', mb: 1.25 }}
+            >
+              ATIVIDADE, COMENTÁRIOS & MENÇÕES ({issue.comments.length})
+            </Typography>
+
+            <Stack spacing={1.25} sx={{ mb: 2 }}>
+              {issue.comments.map((c) => {
+                const author = users.find((u) => u.id === c.authorId);
                 return (
-                  <Paper
-                    key={act.id}
-                    variant="outlined"
-                    sx={{ p: 1.5, borderRadius: 2.5, bgcolor: alpha(theme.palette.action.hover, 0.25) }}
+                  <Box
+                    key={c.id}
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 2,
+                      bgcolor: alpha(theme.palette.text.primary, 0.025),
+                      border: `1px solid ${theme.palette.divider}`,
+                    }}
                   >
-                    <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}>
-                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                        <UserAvatar user={author} size={22} />
+                    <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 0.6 }}>
+                      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                        <Avatar
+                          sx={{
+                            width: 20,
+                            height: 20,
+                            fontSize: '0.6rem',
+                            bgcolor: author?.color || theme.palette.primary.main,
+                          }}
+                        >
+                          {author?.initials || 'G'}
+                        </Avatar>
                         <Typography variant="caption" sx={{ fontWeight: 700 }}>
-                          {author?.name || 'Membro'}
+                          {author?.name || 'Utilizador'}
                         </Typography>
                       </Stack>
-                      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10.5 }}>
-                        {formatRelativePt(act.createdAt)}
+                      <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.67rem' }}>
+                        {new Date(c.createdAt).toLocaleString('pt-PT', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
                       </Typography>
                     </Stack>
-                    <Typography variant="body2" sx={{ pl: 3.75, fontSize: 13, whiteSpace: 'pre-wrap' }}>
-                      {act.content}
+                    <Typography variant="body2" sx={{ fontSize: '0.81rem', whiteSpace: 'pre-wrap' }}>
+                      {c.body}
                     </Typography>
-                  </Paper>
+                  </Box>
                 );
               })}
             </Stack>
 
-            <Stack direction="row" spacing={1.25} sx={{ alignItems: 'flex-start' }}>
-              <UserAvatar user={currentUser} size={28} />
-              <Box sx={{ flex: 1 }}>
-                <TextField
-                  fullWidth
-                  multiline
-                  minRows={2}
-                  size="small"
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                      e.preventDefault();
-                      submitComment();
-                    }
-                  }}
-                  placeholder="Escreve um comentário... (Ctrl+Enter para enviar)"
-                />
-                <Stack direction="row" sx={{ justifyContent: 'flex-end', mt: 1 }}>
-                  <Button
-                    size="small"
-                    variant="contained"
-                    endIcon={<SendRounded />}
-                    disabled={!commentText.trim()}
-                    onClick={submitComment}
-                  >
-                    Comentar
-                  </Button>
-                </Stack>
-              </Box>
+            <Stack direction="row" spacing={1}>
+              <TextField
+                fullWidth
+                size="small"
+                placeholder="Escrever comentário ou mencionar @colega..."
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && commentText.trim()) {
+                    e.preventDefault();
+                    onAddComment(issue.id, commentText.trim());
+                    setCommentText('');
+                  }
+                }}
+              />
+              <Button
+                variant="contained"
+                size="small"
+                endIcon={<SendRounded sx={{ fontSize: 14 }} />}
+                onClick={() => {
+                  if (commentText.trim()) {
+                    onAddComment(issue.id, commentText.trim());
+                    setCommentText('');
+                  }
+                }}
+              >
+                Enviar
+              </Button>
             </Stack>
           </Box>
         </Stack>

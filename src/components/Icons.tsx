@@ -1,156 +1,38 @@
-import React from 'react';
-import { Avatar as MuiAvatar, Box, Tooltip } from '@mui/material';
-import {
-  AccessTimeFilledRounded,
-  AutoAwesomeRounded,
-  BoltRounded,
-  BugReportRounded,
-  BuildRounded,
-  CancelRounded,
-  CheckCircleRounded,
-  ErrorRounded,
-  InboxRounded,
-  RadioButtonUncheckedRounded,
-  VisibilityRounded,
-} from '@mui/icons-material';
+import { Avatar, Box } from '@mui/material';
 import type { IssuePriority, IssueStatus, IssueType, User } from '../types';
-import { PRIORITY_META, STATUS_META } from '../types';
+import { ISSUE_STATUSES } from '../types';
 
-/**
- * Global SVG linear gradient definitions anchored to #007CFF + Black (dark) / White (light)
- * so every icon across the app renders with cohesive gradients.
- */
-export function GiroGradientDefs({ mode }: { mode: 'dark' | 'light' }) {
-  const start = '#007CFF';
-  const end = mode === 'dark' ? '#66B5FF' : '#004EC2';
-  const softEnd = mode === 'dark' ? '#99D0FF' : '#003894';
-
+export function GiroGradientDefs() {
   return (
     <svg width="0" height="0" style={{ position: 'absolute', pointerEvents: 'none' }} aria-hidden="true">
       <defs>
-        <linearGradient id="giro-icon-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor={start} />
-          <stop offset="100%" stopColor={end} />
-        </linearGradient>
-        <linearGradient id="giro-icon-soft" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor={start} />
-          <stop offset="100%" stopColor={softEnd} />
-        </linearGradient>
-        <linearGradient id="giro-urgent-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#FF3B5C" />
-          <stop offset="100%" stopColor="#007CFF" />
+        <linearGradient id="giro-blue-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="var(--giro-primary, #007CFF)" />
+          <stop offset="100%" stopColor="var(--giro-primary-light, #5AB0FF)" />
         </linearGradient>
       </defs>
     </svg>
   );
 }
 
-/** Wraps any MUI SvgIcon so its SVG paths use the #007CFF theme gradient */
-export function GradientIcon({ children }: { children: React.ReactNode }) {
+export function GradientIcon({ children, size = 34 }: { children: React.ReactNode; size?: number }) {
   return (
     <Box
-      component="span"
       sx={{
+        width: size,
+        height: size,
+        borderRadius: 2,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        '& svg': {
-          fill: 'url(#giro-icon-grad)',
-        },
-        '& svg path, & svg circle, & svg rect, & svg polygon': {
-          fill: 'url(#giro-icon-grad)',
-        },
+        background: 'linear-gradient(135deg, #007CFF 0%, #0052CC 100%)',
+        color: '#FFFFFF',
+        flexShrink: 0,
       }}
     >
       {children}
     </Box>
   );
-}
-
-export function StatusIcon({
-  status,
-  size = 18,
-}: {
-  status: IssueStatus;
-  size?: number;
-}) {
-  const color = STATUS_META[status].color;
-  const gradSx =
-    status === 'in_progress' || status === 'triage'
-      ? { fontSize: size, '& path, & circle': { fill: 'url(#giro-icon-grad)' } }
-      : { fontSize: size, color };
-
-  switch (status) {
-    case 'triage':
-      return <InboxRounded sx={gradSx} />;
-    case 'todo':
-      return <RadioButtonUncheckedRounded sx={gradSx} />;
-    case 'in_progress':
-      return <AccessTimeFilledRounded sx={gradSx} />;
-    case 'in_review':
-      return <VisibilityRounded sx={gradSx} />;
-    case 'done':
-      return <CheckCircleRounded sx={gradSx} />;
-    case 'canceled':
-      return <CancelRounded sx={gradSx} />;
-  }
-}
-
-export function PriorityIcon({
-  priority,
-  size = 16,
-}: {
-  priority: IssuePriority;
-  size?: number;
-}) {
-  if (priority === 'urgent') {
-    return (
-      <ErrorRounded
-        sx={{
-          fontSize: size,
-          '& path': { fill: 'url(#giro-urgent-grad)' },
-        }}
-      />
-    );
-  }
-  if (priority === 'none') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 16 16" fill="#78909c">
-        <rect x="2" y="7.25" width="3" height="1.5" rx="0.75" />
-        <rect x="6.5" y="7.25" width="3" height="1.5" rx="0.75" />
-        <rect x="11" y="7.25" width="3" height="1.5" rx="0.75" />
-      </svg>
-    );
-  }
-  const level = priority === 'high' ? 3 : priority === 'medium' ? 2 : 1;
-  const fill = priority === 'high' || priority === 'medium' ? 'url(#giro-icon-grad)' : PRIORITY_META[priority].color;
-
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill={fill}>
-      <rect x="2" y="10" width="2.5" height="4" rx="0.75" opacity={level >= 1 ? 1 : 0.22} />
-      <rect x="6.75" y="6.5" width="2.5" height="7.5" rx="0.75" opacity={level >= 2 ? 1 : 0.22} />
-      <rect x="11.5" y="3" width="2.5" height="11" rx="0.75" opacity={level >= 3 ? 1 : 0.22} />
-    </svg>
-  );
-}
-
-export function TypeIcon({
-  type,
-  size = 15,
-}: {
-  type: IssueType;
-  size?: number;
-}) {
-  switch (type) {
-    case 'feature':
-      return <AutoAwesomeRounded sx={{ fontSize: size, '& path': { fill: 'url(#giro-icon-grad)' } }} />;
-    case 'bug':
-      return <BugReportRounded sx={{ fontSize: size, '& path': { fill: 'url(#giro-urgent-grad)' } }} />;
-    case 'improvement':
-      return <BoltRounded sx={{ fontSize: size, '& path': { fill: 'url(#giro-icon-soft)' } }} />;
-    case 'chore':
-      return <BuildRounded sx={{ fontSize: size, '& path': { fill: 'url(#giro-icon-grad)' } }} />;
-  }
 }
 
 export function UserAvatar({
@@ -162,61 +44,249 @@ export function UserAvatar({
 }) {
   if (!user) {
     return (
-      <Tooltip title="Sem responsável">
-        <MuiAvatar
-          sx={{
-            width: size,
-            height: size,
-            fontSize: Math.max(10, size * 0.42),
-            bgcolor: 'transparent',
-            border: '1px dashed rgba(0,124,255,0.45)',
-            color: 'text.secondary',
-          }}
-        >
-          —
-        </MuiAvatar>
-      </Tooltip>
-    );
-  }
-
-  return (
-    <Tooltip title={`${user.name} (${user.role})`}>
-      <MuiAvatar
+      <Avatar
         sx={{
           width: size,
           height: size,
-          fontSize: Math.max(10, size * 0.42),
-          fontWeight: 700,
-          background: 'linear-gradient(135deg, #007CFF 0%, #004EC2 100%)',
-          color: '#FFFFFF',
+          fontSize: Math.max(9, Math.round(size * 0.42)),
+          bgcolor: 'rgba(148,163,184,0.2)',
+          color: 'text.secondary',
         }}
       >
-        {user.initials}
-      </MuiAvatar>
-    </Tooltip>
+        —
+      </Avatar>
+    );
+  }
+  const initials =
+    user.initials ||
+    user.name
+      .split(/\s+/)
+      .map((p) => p[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+
+  return (
+    <Avatar
+      sx={{
+        width: size,
+        height: size,
+        fontSize: Math.max(9, Math.round(size * 0.42)),
+        fontWeight: 700,
+        bgcolor: user.color || '#007CFF',
+        color: '#FFFFFF',
+      }}
+    >
+      {initials}
+    </Avatar>
   );
 }
 
-export function formatRelativePt(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return 'agora mesmo';
-  if (mins < 60) return `há ${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `há ${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `há ${days}d`;
-  return new Date(iso).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' });
+export function formatRelativePt(isoDate?: string | null): string {
+  if (!isoDate) return 'agora';
+  const ts = Date.parse(isoDate);
+  if (Number.isNaN(ts)) return 'recentemente';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'há instantes';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `há ${diffMin}m`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `há ${diffHours}h`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `há ${diffDays}d`;
+  return new Date(ts).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' });
 }
 
-export function isOverdue(dueDate: string | null, status: IssueStatus): boolean {
-  if (!dueDate || status === 'done' || status === 'canceled') return false;
-  const today = new Date().toISOString().slice(0, 10);
-  return dueDate < today;
+export function formatShortDate(isoDate?: string | null): string {
+  if (!isoDate) return 'Sem data';
+  const ts = Date.parse(isoDate);
+  if (Number.isNaN(ts)) return isoDate;
+  return new Date(ts).toLocaleDateString('pt-PT', {
+    day: '2-digit',
+    month: 'short',
+  });
 }
 
-export function formatShortDate(dateStr: string | null): string {
-  if (!dateStr) return '';
-  const d = new Date(dateStr + 'T00:00:00');
-  return d.toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' });
+export function StatusIcon({ status, size = 14 }: { status: IssueStatus; size?: number }) {
+  const meta = ISSUE_STATUSES.find((s) => s.value === status);
+  const color = meta?.color || '#64748B';
+
+  switch (status) {
+    case 'triage':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6" stroke={color} strokeWidth="1.6" strokeDasharray="2.5 2.5" />
+          <circle cx="8" cy="8" r="2" fill={color} />
+        </svg>
+      );
+    case 'backlog':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6" stroke={color} strokeWidth="1.6" strokeDasharray="3 2" />
+        </svg>
+      );
+    case 'todo':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6" stroke={color} strokeWidth="1.7" />
+        </svg>
+      );
+    case 'in_progress':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6" stroke="url(#giro-blue-grad)" strokeWidth="1.8" />
+          <path d="M8 2 A6 6 0 0 1 8 14 Z" fill="url(#giro-blue-grad)" />
+        </svg>
+      );
+    case 'in_review':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6" stroke={color} strokeWidth="1.7" />
+          <circle cx="8" cy="8" r="3.2" fill={color} />
+        </svg>
+      );
+    case 'done':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6.5" fill={color} />
+          <path d="M5.2 8.2L7.1 10.1L11 6.2" stroke="#000000" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'canceled':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6" stroke={color} strokeWidth="1.6" />
+          <path d="M5.5 5.5L10.5 10.5M10.5 5.5L5.5 10.5" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+  }
+}
+
+export function PriorityIcon({ priority, size = 14 }: { priority: IssuePriority; size?: number }) {
+  switch (priority) {
+    case 'urgent':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3.5" fill="#EF4444" />
+          <path d="M8 4.2V8.8" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="8" cy="11.5" r="1" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'high':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <rect x="2" y="9" width="2.6" height="5" rx="1" fill="#F97316" />
+          <rect x="6.7" y="6" width="2.6" height="8" rx="1" fill="#F97316" />
+          <rect x="11.4" y="2.5" width="2.6" height="11.5" rx="1" fill="#F97316" />
+        </svg>
+      );
+    case 'medium':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <rect x="2" y="9" width="2.6" height="5" rx="1" fill="url(#giro-blue-grad)" />
+          <rect x="6.7" y="6" width="2.6" height="8" rx="1" fill="url(#giro-blue-grad)" />
+          <rect x="11.4" y="2.5" width="2.6" height="11.5" rx="1" fill="#334155" />
+        </svg>
+      );
+    case 'low':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <rect x="2" y="9" width="2.6" height="5" rx="1" fill="#64748B" />
+          <rect x="6.7" y="6" width="2.6" height="8" rx="1" fill="#273244" />
+          <rect x="11.4" y="2.5" width="2.6" height="11.5" rx="1" fill="#273244" />
+        </svg>
+      );
+    case 'none':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <path d="M3 8H5.5M6.8 8H9.2M10.5 8H13" stroke="#475569" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+  }
+}
+
+export function TypeIcon({ type, size = 14 }: { type: IssueType; size?: number }) {
+  switch (type) {
+    case 'epic':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <path d="M9 1.5L3.5 9H8L7 14.5L12.5 7H8L9 1.5Z" fill="#A855F7" />
+        </svg>
+      );
+    case 'story':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <path d="M3.5 2.5H12.5V13.5L8 10.5L3.5 13.5V2.5Z" stroke="#10B981" strokeWidth="1.6" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'task':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="3" stroke="#0EA5E9" strokeWidth="1.6" />
+          <path d="M5 8.2L7 10.2L11 6" stroke="#0EA5E9" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'feature':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <path d="M8 1.5L9.8 6.2L14.5 8L9.8 9.8L8 14.5L6.2 9.8L1.5 8L6.2 6.2L8 1.5Z" fill="url(#giro-blue-grad)" />
+        </svg>
+      );
+    case 'bug':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8.5" r="4.2" stroke="#EF4444" strokeWidth="1.5" />
+          <path d="M6 4.5L4.5 3M10 4.5L11.5 3M2.5 8.5H4M12 8.5H13.5" stroke="#EF4444" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'improvement':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <path d="M3.5 11.5L11.5 3.5M11.5 3.5H6M11.5 3.5V9" stroke="#38BDF8" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'chore':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <rect x="3" y="3" width="10" height="10" rx="2.5" stroke="#94A3B8" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'incident':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <path d="M8 2L14.2 13H1.8L8 2Z" stroke="#DC2626" strokeWidth="1.6" strokeLinejoin="round" />
+          <path d="M8 6.2V9.2" stroke="#DC2626" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="8" cy="11.2" r="0.8" fill="#DC2626" />
+        </svg>
+      );
+    case 'service_request':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="5.5" stroke="#06B6D4" strokeWidth="1.5" />
+          <circle cx="8" cy="8" r="2.2" stroke="#06B6D4" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'change':
+      return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+          <path d="M3 5.5H12.5L10 3M13 10.5H3.5L6 13" stroke="#F59E0B" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+  }
+}
+
+export function GiroLogo({ size = 24 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 28 28" fill="none">
+      <rect width="28" height="28" rx="7" fill="url(#giro-blue-grad)" />
+      <path
+        d="M14 6.2C9.69 6.2 6.2 9.69 6.2 14C6.2 18.31 9.69 21.8 14 21.8C17.45 21.8 20.38 19.56 21.41 16.45H14.5V13.3H21.75C21.82 13.55 21.85 13.78 21.85 14.05"
+        stroke="#FFFFFF"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="18.2" cy="9.5" r="2" fill="#FFFFFF" />
+    </svg>
+  );
 }

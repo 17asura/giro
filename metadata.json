@@ -1,0 +1,8 @@
+{
+  "name": "Giro — Plataforma de Gestão Ágil & Jira Enterprise",
+  "description": "Plataforma completa de gestão ágil inspirada no Jira com Scrum, Kanban, Cronogramas, Calendário, JQL, Automações, Inteligência Artificial Rovo, ITSM, Releases, Relatórios e Histórico de Auditoria em Material UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

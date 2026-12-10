@@ -47,11 +47,15 @@ import type {
   MotionLevel,
   Project,
   ProjectGroup,
+  ProjectManagementStyle,
+  ProjectTemplate,
   ThemePaletteId,
   User,
   UserPreferences,
   ViewMode,
+  WorkflowConfig,
 } from '../types';
+import { DEFAULT_WORKFLOW_CONFIG, TEMPLATE_META } from '../types';
 import { THEME_PALETTES } from '../theme';
 
 const VIVID_COLORS = ['#007CFF', '#38A3FF', '#0052CC', '#0091EA', '#00B8D9', '#2962FF'];
@@ -62,8 +66,9 @@ export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () =
       title: 'Navegação & Geral',
       items: [
         ['Ctrl + K', 'Abrir Paleta de Comandos'],
-        ['C', 'Criar nova tarefa'],
+        ['C', 'Criar novo item / ticket'],
         ['/', 'Focar pesquisa rápida'],
+        ['Q', 'Alternar barra de consulta JQL'],
         ['[', 'Mostrar / ocultar barra lateral'],
         ['?', 'Abrir esta ajuda de atalhos'],
         ['Esc', 'Fechar painel ou limpar seleção'],
@@ -75,17 +80,21 @@ export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () =
         ['G depois T', 'Ir para Triagem'],
         ['G depois B', 'Ir para Quadro Kanban'],
         ['G depois L', 'Ir para Lista'],
-        ['G depois S', 'Ir para Ciclos & Backlog'],
+        ['G depois R', 'Ir para Cronograma (Roadmap)'],
+        ['G depois C', 'Ir para Calendário'],
+        ['G depois S', 'Ir para Sprints & Backlog'],
+        ['G depois P', 'Ir para Painéis & Relatórios'],
+        ['G depois A', 'Ir para Operações, Automações & Rovo IA'],
         ['G depois H', 'Ir para Histórico de Alterações'],
       ],
     },
     {
       title: 'Ações na Lista / Quadro',
       items: [
-        ['J / ↓', 'Próxima tarefa'],
-        ['K / ↑', 'Tarefa anterior'],
-        ['Enter', 'Abrir inspetor da tarefa focada'],
-        ['X', 'Selecionar tarefa para lote'],
+        ['J / ↓', 'Próximo item'],
+        ['K / ↑', 'Item anterior'],
+        ['Enter', 'Abrir inspetor do item focado'],
+        ['X', 'Selecionar item para lote'],
       ],
     },
   ];
@@ -216,7 +225,7 @@ export function GroupModal({
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <CreateNewFolderRounded color="primary" />
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            {editingGroup ? `Editar Grupo` : 'Novo Grupo de Projetos'}
+            {editingGroup ? 'Editar Grupo' : 'Novo Grupo de Projetos'}
           </Typography>
         </Stack>
         <IconButton size="small" onClick={onClose}>
@@ -340,8 +349,11 @@ export function ProjectModal({
     name: string;
     description: string;
     color: string;
+    template: ProjectTemplate;
+    managementStyle: ProjectManagementStyle;
     wipInProgress: number;
     wipInReview: number;
+    workflowConfig: WorkflowConfig;
   }) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
 }) {
@@ -350,8 +362,11 @@ export function ProjectModal({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [color, setColor] = useState('#007CFF');
+  const [template, setTemplate] = useState<ProjectTemplate>('scrum');
+  const [managementStyle, setManagementStyle] = useState<ProjectManagementStyle>('team_managed');
   const [wipInProgress, setWipInProgress] = useState(4);
   const [wipInReview, setWipInReview] = useState(3);
+  const [workflowConfig, setWorkflowConfig] = useState<WorkflowConfig>(DEFAULT_WORKFLOW_CONFIG);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -363,16 +378,22 @@ export function ProjectModal({
         setName(editingProject.name);
         setDescription(editingProject.description);
         setColor(editingProject.color);
+        setTemplate(editingProject.template || 'scrum');
+        setManagementStyle(editingProject.managementStyle || 'team_managed');
         setWipInProgress(editingProject.wipInProgress);
         setWipInReview(editingProject.wipInReview);
+        setWorkflowConfig(editingProject.workflowConfig || DEFAULT_WORKFLOW_CONFIG);
       } else {
         setGroupId(defaultGroupId || '');
         setKey('');
         setName('');
         setDescription('');
         setColor('#007CFF');
+        setTemplate('scrum');
+        setManagementStyle('team_managed');
         setWipInProgress(4);
         setWipInReview(3);
+        setWorkflowConfig(DEFAULT_WORKFLOW_CONFIG);
       }
     }
   }, [open, editingProject, defaultGroupId]);
@@ -388,8 +409,11 @@ export function ProjectModal({
         name: name.trim(),
         description: description.trim(),
         color,
+        template,
+        managementStyle,
         wipInProgress,
         wipInReview,
+        workflowConfig,
       });
       onClose();
     } catch (err: any) {
@@ -402,7 +426,7 @@ export function ProjectModal({
       open={open}
       onClose={onClose}
       slots={{ transition: Zoom }}
-      maxWidth="xs"
+      maxWidth="sm"
       fullWidth
       slotProps={{ paper: { component: 'form', onSubmit: handleSubmit } as any }}
     >
@@ -410,7 +434,7 @@ export function ProjectModal({
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <TuneRounded color="primary" />
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            {editingProject ? `Configurar ${editingProject.key}` : 'Novo Projeto'}
+            {editingProject ? `Configurar ${editingProject.key} & Workflow` : 'Novo Espaço / Projeto Ágil'}
           </Typography>
         </Stack>
         <IconButton size="small" onClick={onClose}>
@@ -421,6 +445,39 @@ export function ProjectModal({
       <DialogContent dividers>
         <Stack spacing={2}>
           {error && <Alert severity="error">{error}</Alert>}
+
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <FormControl fullWidth size="small">
+              <InputLabel>Modelo / Metodologia</InputLabel>
+              <Select
+                label="Modelo / Metodologia"
+                value={template}
+                onChange={(e) => setTemplate(e.target.value as ProjectTemplate)}
+              >
+                {(Object.keys(TEMPLATE_META) as ProjectTemplate[]).map((t) => (
+                  <MenuItem key={t} value={t}>
+                    {TEMPLATE_META[t].label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <FormControl fullWidth size="small">
+              <InputLabel>Tipo de Gestão</InputLabel>
+              <Select
+                label="Tipo de Gestão"
+                value={managementStyle}
+                onChange={(e) => setManagementStyle(e.target.value as ProjectManagementStyle)}
+              >
+                <MenuItem value="team_managed">Gerido pela Equipa (Autónomo)</MenuItem>
+                <MenuItem value="company_managed">Gerido pela Empresa (Padronizado)</MenuItem>
+              </Select>
+            </FormControl>
+          </Stack>
+
+          <Typography variant="caption" color="text.secondary" sx={{ mt: '-8px !important' }}>
+            {TEMPLATE_META[template].subtitle}
+          </Typography>
 
           <FormControl fullWidth size="small">
             <InputLabel>Grupo de Projeto</InputLabel>
@@ -512,6 +569,54 @@ export function ProjectModal({
               onChange={(e) => setWipInReview(Number(e.target.value))}
             />
           </Stack>
+
+          <Divider />
+
+          <Box>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 0.75 }}>
+              REGRAS DO FLUXO DE TRABALHO (WORKFLOW)
+            </Typography>
+            <Stack spacing={0.5}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={Boolean(workflowConfig.requireApprovalOnReview)}
+                    onChange={(e) =>
+                      setWorkflowConfig((wc) => ({
+                        ...wc,
+                        requireApprovalOnReview: e.target.checked,
+                      }))
+                    }
+                  />
+                }
+                label={
+                  <Typography variant="caption">
+                    Exigir aprovação formal ao mover para Em Revisão
+                  </Typography>
+                }
+              />
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={Boolean(workflowConfig.autoAssignCreatorOnInProgress)}
+                    onChange={(e) =>
+                      setWorkflowConfig((wc) => ({
+                        ...wc,
+                        autoAssignCreatorOnInProgress: e.target.checked,
+                      }))
+                    }
+                  />
+                }
+                label={
+                  <Typography variant="caption">
+                    Atribuir automaticamente ao autor ao iniciar trabalho (Em Curso)
+                  </Typography>
+                }
+              />
+            </Stack>
+          </Box>
         </Stack>
       </DialogContent>
 
@@ -568,7 +673,7 @@ export function SettingsModal({
   const theme = useTheme();
   const [tab, setTab] = useState<'themes' | 'account' | 'data'>('themes');
   const [nameDraft, setNameDraft] = useState(currentUser.name);
-  const [roleDraft, setRoleDraft] = useState(currentUser.role);
+  const [roleDraft, setRoleDraft] = useState(currentUser.role || currentUser.roleTitle);
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [pwMsg, setPwMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -576,7 +681,7 @@ export function SettingsModal({
   useEffect(() => {
     if (open) {
       setNameDraft(currentUser.name);
-      setRoleDraft(currentUser.role);
+      setRoleDraft(currentUser.role || currentUser.roleTitle);
       setCurPw('');
       setNewPw('');
       setPwMsg(null);
@@ -614,7 +719,7 @@ export function SettingsModal({
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <SettingsRounded color="primary" />
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            Definições, Temas &amp; Segurança
+            Definições, Temas &amp; Governação
           </Typography>
         </Stack>
         <IconButton size="small" onClick={onClose}>
@@ -632,7 +737,7 @@ export function SettingsModal({
       >
         <Tab value="themes" icon={<PaletteRounded fontSize="small" />} iconPosition="start" label="Temas & Fluxo" />
         <Tab value="account" icon={<SecurityRounded fontSize="small" />} iconPosition="start" label="Conta & Segurança" />
-        <Tab value="data" icon={<DownloadRounded fontSize="small" />} iconPosition="start" label="Dados & Backup" />
+        <Tab value="data" icon={<DownloadRounded fontSize="small" />} iconPosition="start" label="Dados & Governação" />
       </Tabs>
 
       <DialogContent sx={{ pt: 2.5 }}>
@@ -699,8 +804,8 @@ export function SettingsModal({
                     onUpdatePreferences({ themeMode: e.target.value as 'dark' | 'light' })
                   }
                 >
-                  <MenuItem value="dark">Escuro (#007CFF + Preto)</MenuItem>
-                  <MenuItem value="light">Claro (#007CFF + Branco)</MenuItem>
+                  <MenuItem value="dark">Escuro (Azul Elétrico + Preto)</MenuItem>
+                  <MenuItem value="light">Claro (Azul Elétrico + Branco)</MenuItem>
                 </Select>
               </FormControl>
 
@@ -745,9 +850,12 @@ export function SettingsModal({
                   }
                 >
                   <MenuItem value="board">Quadro Kanban</MenuItem>
-                  <MenuItem value="list">Lista de Tarefas</MenuItem>
+                  <MenuItem value="list">Lista de Itens</MenuItem>
+                  <MenuItem value="roadmap">Cronograma (Roadmap)</MenuItem>
+                  <MenuItem value="calendar">Calendário</MenuItem>
                   <MenuItem value="triage">Triagem Rápida</MenuItem>
-                  <MenuItem value="sprints">Ciclos &amp; Backlog</MenuItem>
+                  <MenuItem value="sprints">Sprints &amp; Backlog</MenuItem>
+                  <MenuItem value="reports">Relatórios Ágeis</MenuItem>
                 </Select>
               </FormControl>
             </Stack>
@@ -769,7 +877,7 @@ export function SettingsModal({
                     onChange={(e) => onUpdatePreferences({ confirmDelete: e.target.checked })}
                   />
                 }
-                label={<Typography variant="body2">Pedir confirmação antes de eliminar tarefas</Typography>}
+                label={<Typography variant="body2">Pedir confirmação antes de eliminar itens</Typography>}
               />
             </Stack>
           </Stack>
@@ -855,13 +963,46 @@ export function SettingsModal({
           <Stack spacing={2}>
             <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: alpha(theme.palette.action.hover, 0.25) }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                Base de dados local SQLite (WAL)
+                Segurança, Governação &amp; Base de Dados SQLite (WAL)
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 {snapshot.groups.length} grupos hierárquicos · {snapshot.projects.length} projetos ·{' '}
-                {snapshot.sprints.length} ciclos · {snapshot.issues.length} tarefas guardadas em disco.
+                {snapshot.sprints.length} sprints · {snapshot.issues.length} itens guardados em disco.
               </Typography>
             </Paper>
+
+            <FormControl fullWidth size="small">
+              <InputLabel>Residência de Dados (Compliance)</InputLabel>
+              <Select
+                label="Residência de Dados (Compliance)"
+                value={preferences.dataResidency || 'eu_frankfurt'}
+                onChange={(e) =>
+                  onUpdatePreferences({
+                    dataResidency: e.target.value as UserPreferences['dataResidency'],
+                  })
+                }
+              >
+                <MenuItem value="eu_frankfurt">União Europeia (GDPR · Frankfurt)</MenuItem>
+                <MenuItem value="us_east">Estados Unidos (SOC2 · Virgínia)</MenuItem>
+                <MenuItem value="local_sqlite">Instância Local Isolada (SQLite WAL)</MenuItem>
+              </Select>
+            </FormControl>
+
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={Boolean(preferences.ssoEnforced)}
+                  onChange={(e) => onUpdatePreferences({ ssoEnforced: e.target.checked })}
+                />
+              }
+              label={
+                <Typography variant="body2">
+                  Exigir autenticação SAML / SSO e auditoria de sessão reforçada
+                </Typography>
+              }
+            />
+
+            <Divider />
 
             <Button
               fullWidth
@@ -897,7 +1038,7 @@ export function SettingsModal({
               }}
               sx={{ justifyContent: 'flex-start', py: 1.25 }}
             >
-              Rever Tour Inicial do Giro
+              Rever Tour Guiado do Giro
             </Button>
           </Stack>
         )}

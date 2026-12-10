@@ -169,7 +169,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                       Giro
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      Velocidade, Controlo &amp; #007CFF
+                      Velocidade, Controlo &amp; Fluxos Ágeis
                     </Typography>
                   </Box>
                 </Stack>
